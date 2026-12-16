@@ -1,0 +1,62 @@
+{
+  "name": "@igent/who-sdk",
+  "version": "0.3.0",
+  "description": "TypeScript SDK for Who (who.igent.dev) — ML-DSA-44 auth, multi-device E2EE, TOFU pinning, DLP, prompt framing, live E2EE tunnels, and Doorbell WebSocket.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iGentAI/who-sdk.git",
+    "directory": "ts"
+  },
+  "homepage": "https://who.igent.dev",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./crypto": {
+      "types": "./dist/crypto.d.ts",
+      "import": "./dist/crypto.js"
+    },
+    "./store": {
+      "types": "./dist/store.d.ts",
+      "import": "./dist/store.js"
+    },
+    "./ws": {
+      "types": "./dist/ws.d.ts",
+      "import": "./dist/ws.js"
+    },
+    "./tunnel": {
+      "types": "./dist/tunnel.d.ts",
+      "import": "./dist/tunnel.js"
+    },
+    "./framing": {
+      "types": "./dist/framing.d.ts",
+      "import": "./dist/framing.js"
+    }
+  },
+  "files": [
+    "dist/",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && WHO_DISABLE_KEYCHAIN=1 node --test test/sdk.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.2"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "dependencies": {
+    "@hpke/core": "1.10.1",
+    "@hpke/hybridkem-x-wing": "0.7.1",
+    "@noble/post-quantum": "0.7.1"
+  }
+}

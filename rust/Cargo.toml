@@ -1,0 +1,33 @@
+[package]
+name = "who-sdk"
+version = "0.3.0"
+edition = "2021"
+license = "MIT"
+description = "Native Rust SDK for Who (who.igent.dev) — ML-DSA-44 auth, multi-device E2EE, TOFU pinning, DLP, prompt framing, live E2EE tunnels, and Doorbell WebSocket."
+homepage = "https://who.igent.dev"
+repository = "https://github.com/iGentAI/who-sdk"
+
+[dependencies]
+hpke = { version = "=0.15.1", default-features = false, features = ["aes", "alloc", "getrandom", "hkdfsha2", "mlkem", "x25519"] }
+ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "zeroize"] }
+aes-gcm = "0.10"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+futures-util = "0.3"
+hex = "0.4"
+hkdf = "0.12"
+rand = "0.8"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+scrypt = { version = "0.11", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"

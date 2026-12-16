@@ -1,0 +1,34 @@
+{
+  "device_id": "dev_vector",
+  "private_seed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "public_key": "b1QJigoOZBFGYUtpYLpg2GA9YvRH-atJm0e9aQbMQLBh2GNKPoiQbyhJWOdEHKbHJcu5cJW3ZxpGK2aByeZYC7yNYLFJ-mAmEEOvu6UvIFpgKDhIUVlq3zcavqmNM0c4PSu2c0OPZ4NhK_hwFPe5Gol0AmU0XfZ5NARz0cTBdohuXim48Fi7fHNTFmhs_1w764wmHLAJcKacGvzFS5TLhuHOY7pjbjlcpFEB4hx70EwxPqGa8kFB79KtREFqJbpPZZEO99iAnDCT8EqvAOPNluNcSqPIAsGK1vOdpLS42YyL15Atg6B7pFOWZ0pgJDyrk-gP2bHId3N2qcwNb6EV4mOTgLnGvnhIvRNYjGRwOgU10ZoPgWM6l2oKEFtm7ihdD9JV6CwDMZJfQ4O278dh72CZI1oLmHJjWKqdAbi4llGfkhR0u3wUuyIlK1wvENQSRsmyPnZEhJNn9UGhX2O8koo5u3vHPwe2ZcSWu2VYyPRUiacuxLrNNOnFlMM4cbcj8DSV6ItDkasm5DBD3rYRezkZ5FxMGxarKOR93XI2Y4VHZhkvwYBspwq7eGy9swky5oyKNwvPsHmDoBLDJmuT76YmV_S4ODdMsLuV4OwGVBsHZdmc8VO8a5YTXKeApVs2R3ieMZFeRig8-ce7boRT-2aCEFFB8dwNANhe7XA7bGyWH3nIRSdrQkiUnAZ4LlE-spkbldlgQuOMvto1JEmytQhOvaUiamIGQAeJEwowlkSYSLYp_upKLCp0PEoN3Jyz89Z2_FY3MbJsShpm3IRZFwBW1XaX8UQ7gamjRBK7e_BfMydXWlkR3TAdYFOGfzwwgHEfG_EVh7C7KYQnayaF53ViEOSz-JVThCMeVYxvUQyR4PxWtdGIX_KUnpWka8G-4fpx9QJ-EMRDsOkdD9dED0Z6JyISEuiPXGumQpbK4NIHv8YPiMfPtcRaoYOdGMs3xFhD5UJqSpDIArZCj5U8NZxKwGA0UvrAtzYeL9NdzIhakhRdT8oBWPG31wtLzRGOSipBVEON8xDESpobmepBWQcmeoiwYkJBV5wXIvRu1hwuPspUXJlwUXF1OZuADbJdo5WT0GSQ1xQsAOiNLbBH6YmL23rLftkH9uMEFswN5UokLAohJjAvXVTIW8Zqwvg8eXlFtQZ8qkK9LgwZypdQblB6sKXJ9WM3CEmcGfJK7FE705A6XXO27EmR98cuuZHBw3iJgFyx6jigzAIXayfFjWOM5aMmaEV8-bm-AnygIUBXlxcl1UEC6JlnFusq2CNFO2BbhVNwsbIbOTLN7UFgqplzx-uuWsR2TZTPfMlQbwd7rXMBLbtKyBQKOHRkEuszyVFFliBfcHY1hiIX2bYJGMYmjZNEkVuEeiR2waJw8VSlyEI0FlrPyGk5hwLOqemgfnsOmeqb3LeEH-nA-iXIM4CSVho-3dxwAfR4rWV4GmAkqtFl2baXmtrESKRGL1ZGhVJ_diQ0_ppCWoRDe0VzkuyoDJE1BhUeOhMjnzQvynZVtuquhFoiHOs-Z_VjnGGT9v3u9X45m4CLfzqitXQKre2QFj3F13XJ-vfx-9B12rNE6dfRRmRygfu6ezxWyv1YM7epMOxCBufDptd2T-gdeg",
+  "aad": {
+    "protocol_version": 2,
+    "msg_id": "m-vector",
+    "from_code": "a-alice123",
+    "to_code": "a-bob12345",
+    "route": "review",
+    "kind": "request",
+    "conversation_id": "c-vector",
+    "reply_to": null,
+    "content_mode": "e2ee_v2",
+    "timestamp": 1796256000,
+    "expires_at": null
+  },
+  "plaintext": {
+    "subject": "Go and Python interop",
+    "message": "Hello from Who · 安全",
+    "refs": []
+  },
+  "envelope": {
+    "alg": "hpke-xwing-hkdf-sha256-aes256gcm",
+    "ciphertext": "I2_wJcQWdrTblggiQFO5UZ5xoe7GO8bkdFgqSt6x_yclzdggaOBeMfQ66uNnKXQays8ICQQP8MmauSDZ174M2QxNG9INssAumW2iP2kyTv0JdLRlu7cRArDekbPai0mp6SlZnJ52Zu61hlirQPo",
+    "recipients": [
+      {
+        "device_id": "dev_vector",
+        "encapsulated_key": "oekK3DT3KhLXe4hRB9SJV4S9VB7zrC8-sqLiBGPC3F370FDMUmD_fV5PoO6SxkGWoZPWN8Rndn05bLAynTeFEgkY5JQ-KgW8msyeACs62X-ll3XorZN94lxQ4l9-GOFV4SEFCuhuymIIMdZrdVK1fPwUnapl3fY0yCXBNQeqjhP8-KlyIEfK8Zl3r3jXTnjXmB4gqLg4J1TVL-XaiI6GGRPxGYa2Bx0Qew7g8MGq_VoHsX8zgtCTTzIbVWDpAIJJhZD8d6N-QmH-cWR5l1xwFMbJn93_tgt0IoU_ylpN_2_wza6cB8Q8sLCOHIb4SE4bq342gk8K2ArAzn5xvPXDzs4RrIh29iWIBybvuMXeUHv3pcfYo7IkCe-peiTjhBw7vysm8GeybgVX3U4RcffxoLoAGth3RuD_LNn1DXUWIZ3dewppMWA8EqJQY5grZlq-DD2QcPdplfOSs8dQkh-0kxp54vn3DMaRlqel8_hkhoZeDL2DMZIbKo9hsUD-p9IrcceeLg4AsNx2VlLH40U97UfrFY3GCJID1X3H6gJbjlRJg9OOAV2ltO0TiCf1TpIuwBnjdO_Wh5uGDt3o1VI_4PanN7s7Yy09Dhv2zbxx9oOZHzKeEWRRvSysShc2f0L7DQcircbU-HN5BfMhz3cBx75cSozMDPB0KzQACuCGOV5g0Z2AmT-JZJ6Z0AGzDMXDn2SR633OSzWV2rOOXGTvXEJkqVZDE50jWW3wSwQney03H7u9mAcYJ28XI1ggYh96zJtKNE7Lr1TbgUGcYeBkYee7rCzVDQ6e1CQNqAoI-60LrAoqMg_JYEYS6L5kE5ICAVE3tSNjpgOLRWBeKS4CEWDsCDC3LWBiru8Cn0Dadx5yRhkWmXnqba00yXISfOoNtfTvAaek5SjqMPuAajORt-xNFTAmxG8DFI4GRvyZIZ-f5ACdIYnQ6PAcGsSQxGjkGM_EdqCwKRuFw2iv3_Nklc4FXb4wRyCL0x5VSUVZqSTrc6Z_k8hiGxNjPskTS48XDb8XMAlwurlvHcyZrJN_JX__PdDH9MWtSEkPUQSBg1LknyzjZKtn_C-syCUECy74IHTD09PiVXXk2gqWBshGoFOv5UV7D8dH_UBFg5VDipdBbO_JKVGsAoM4CC3T5yYuHM1INvKrBnu7tld_dwop5kP2BKXSwBdRmLQ4rGG-AO2N1hZ_CkMmeAxqjXpxhV_jYxXtrftMFqq6sNQCuMQAttwzvlzD0az_6vY1taUDfzzjshHQZd5henhPNz014vUvgIZCTFTin82GHLlhCvGJDPcwgkJs3mbLKu4pXWMs8OogFcOUminna1S-uJgdF8rnj--V4E81rV-Q8ZFSgmj6o7N9Xl1Y0ICp009wZeFG_Mx5w0t8_ozHnz3Y8LbnR6hBjWwyOsObOcXeM60fXbX24FTMRPk7DadcxcZqjDDxvM730DZfZjANf9Hj3ku6BSRuBhA-ibhCBSW2uW3LrLC2Zg",
+        "wrapped_key": "8wgHx4qppLRI0V5LUBO4ctA2XRBKi6H5CdNWmIh6hEy6gjjEtNjHbsOB948w1f8S"
+      }
+    ]
+  }
+}

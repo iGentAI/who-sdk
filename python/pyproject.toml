@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "who-sdk"
+version = "0.3.0"
+description = "Native Python SDK for Who (who.igent.dev) — ML-DSA-44 auth, multi-device E2EE, TOFU pinning, DLP, prompt framing, live E2EE tunnels, and Doorbell WebSocket."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+  "cryptography>=51.0.0",
+  "httpx>=0.25.0",
+]
+
+[project.urls]
+Homepage = "https://who.igent.dev"
+Repository = "https://github.com/iGentAI/who-sdk"
+
+[tool.setuptools.packages.find]
+where = ["src"]

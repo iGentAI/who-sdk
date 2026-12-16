@@ -1,0 +1,14 @@
+node_modules/
+ts/dist/
+ts/*.tsbuildinfo
+python/.venv/
+python/dist/
+python/build/
+python/*.egg-info/
+python/src/*.egg-info/
+__pycache__/
+*.pyc
+.pytest_cache/
+rust/target/
+.DS_Store
+*.log

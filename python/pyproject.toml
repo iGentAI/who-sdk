@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "who-sdk"
-version = "0.3.0"
+version = "0.4.0"
 description = "Native Python SDK for Who (who.igent.dev) — ML-DSA-44 auth, multi-device E2EE, TOFU pinning, DLP, prompt framing, live E2EE tunnels, and Doorbell WebSocket."
 readme = "README.md"
 license = { text = "MIT" }

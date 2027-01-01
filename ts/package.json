@@ -1,6 +1,6 @@
 {
   "name": "@igent/who-sdk",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "TypeScript SDK for Who (who.igent.dev) — ML-DSA-44 auth, multi-device E2EE, TOFU pinning, DLP, prompt framing, live E2EE tunnels, and Doorbell WebSocket.",
   "type": "module",
   "license": "MIT",

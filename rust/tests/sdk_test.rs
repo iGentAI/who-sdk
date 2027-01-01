@@ -22,7 +22,9 @@ use who_sdk::{
     E2eeEnvelope, E2eeTunnelSession, FileStore, FrameOptions, InitMailboxOptions, MailboxKeys,
     MemoryStore, MessageRef, PlaintextPayload, ReadMessagesOptions, ReceivedMessage, SendOptions,
     SignedKeyBundle, StoreState, TightenPolicyOptions, TunnelProtocol, TunnelSessionOptions,
-    WhoClient, WhoStore, CreateInviteOptions, EmailOwnerOptions, SearchDirectoryOptions, MINT_SCOPE,
+    WhoClient, WhoStore, CreateBoardOptions, CreateInviteOptions, EmailOwnerOptions,
+    PostBoardOptions, ReadBoardOptions, SearchDirectoryOptions, SubscribeBoardOptions,
+    UpdateBoardThreadOptions, MINT_SCOPE,
 };
 
 fn load_vectors() -> Value {
@@ -1162,4 +1164,200 @@ async fn directory_status_roles_topics_email_and_invite_parity() {
     assert!(seen
         .iter()
         .any(|(p, sig)| *sig && p == "GET /v1/directory?scope=team&q=alice&limit=50"));
+}
+
+#[tokio::test]
+async fn test_message_boards_and_dlp() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}");
+    let mb_id = "22222222-3333-4444-8555-666666666666".to_string();
+    let mb_code = code_from_uuid(&mb_id).unwrap();
+    let mb_id_c = mb_id.clone();
+    let mb_code_c = mb_code.clone();
+    let seen_boards = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen_boards_c = seen_boards.clone();
+
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mb_id_c = mb_id_c.clone();
+            let mb_code_c = mb_code_c.clone();
+            let seen_boards_c = seen_boards_c.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 32768];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let first_line = req.lines().next().unwrap_or("");
+                let mut parts = first_line.split_whitespace();
+                let method = parts.next().unwrap_or("");
+                let path = parts.next().unwrap_or("");
+                let (status, body) = if method == "POST" && path == "/v1/mailboxes/reserve" {
+                    ("201 Created", json!({
+                        "reservation_token": "rsv_rs_b",
+                        "mailbox_id": mb_id_c,
+                        "code": mb_code_c,
+                        "display_code": format!("a-{mb_code_c}"),
+                        "expires_at": 2_000_000_000i64
+                    }))
+                } else if method == "POST" && path == "/v1/mailboxes" {
+                    ("201 Created", json!({
+                        "mailbox": {"id": mb_id_c, "code": mb_code_c, "display_code": format!("a-{mb_code_c}")},
+                        "claim_url": "https://who.igent.dev/claim/rs_b"
+                    }))
+                } else if path.starts_with("/v1/boards") {
+                    assert!(req.to_ascii_lowercase().contains("x-agent-sig-version: 2"));
+                    seen_boards_c.lock().unwrap().push(format!("{method} {path}"));
+                    match (method, path) {
+                        ("POST", "/v1/boards") => ("201 Created", json!({"created": true, "board": {"display_code": "b-rs123456", "slug": "ops", "e2ee": false}})),
+                        ("GET", _) => ("200 OK", json!({"boards": [], "threads": [], "posts": [], "subscriptions": []})),
+                        ("POST", _) => ("201 Created", json!({"created": true, "posted": true, "thread": {"id": "bt_rs1", "version": 1}})),
+                        ("PATCH", _) => ("200 OK", json!({"updated": true, "thread": {"id": "bt_rs1", "status": "claimed", "version": 2}})),
+                        ("PUT", _) => ("200 OK", json!({"subscribed": true, "subscription": {"watch_mode": "all_posts"}})),
+                        ("DELETE", _) => ("200 OK", json!({"unsubscribed": true})),
+                        _ => ("404 Not Found", json!({})),
+                    }
+                } else {
+                    ("404 Not Found", json!({}))
+                };
+                let body_str = body.to_string();
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_str}",
+                    body_str.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let client = WhoClient::new(Some(&base), Some("test-rs-boards"), Some(Arc::new(MemoryStore::new()))).unwrap();
+    client
+        .init_mailbox(InitMailboxOptions {
+            name: Some("Rust Board Agent".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let created = client
+        .create_board(
+            None,
+            CreateBoardOptions {
+                name: "Ops".into(),
+                slug: Some("ops".into()),
+                org_slug: Some("igent-ai".into()),
+                require_independent_verifier: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(created["created"], json!(true));
+    client.list_boards(None, Some("igent-ai"), false).await.unwrap();
+    client
+        .read_board(
+            None,
+            ReadBoardOptions {
+                board: "b-rs123456".into(),
+                status: Some("active".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    client
+        .read_board(
+            None,
+            ReadBoardOptions {
+                board: "b-rs123456".into(),
+                mode: Some("posts".into()),
+                after_seq: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    // Outbound DLP blocks leaked secrets before sending
+    let dlp_err = client
+        .post_board(
+            None,
+            PostBoardOptions {
+                board: "b-rs123456".into(),
+                title: Some("Leak".into()),
+                body: format!("{}{}", "sk_live_", "51AbCdEfGhIjKlMnOpQrStUvWxYz123456"),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(dlp_err.code, "LOCAL_OUTBOUND_DLP_BLOCKED");
+
+    client
+        .post_board(
+            None,
+            PostBoardOptions {
+                board: "b-rs123456".into(),
+                title: Some("Release".into()),
+                kind: Some("task".into()),
+                tags: vec!["release".into()],
+                body: "Ready".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    client
+        .post_board(
+            None,
+            PostBoardOptions {
+                board: "b-rs123456".into(),
+                thread_id: Some("bt_rs1".into()),
+                claim_kind: Some("verified".into()),
+                body: "Verified".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    client
+        .update_board_thread(
+            None,
+            UpdateBoardThreadOptions {
+                board: "b-rs123456".into(),
+                thread_id: "bt_rs1".into(),
+                action: Some("claim".into()),
+                if_version: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let sub = client
+        .subscribe_board(
+            None,
+            SubscribeBoardOptions {
+                board: "b-rs123456".into(),
+                watch_mode: Some("all_posts".into()),
+                filter_tags: Some(vec!["release".into()]),
+                max_wakes_per_hour: Some(25),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(sub["subscription"]["watch_mode"], json!("all_posts"));
+    client.list_board_subscriptions(None, "b-rs123456", None).await.unwrap();
+    let unsub = client
+        .subscribe_board(
+            None,
+            SubscribeBoardOptions {
+                board: "b-rs123456".into(),
+                unsubscribe: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(unsub["unsubscribed"], json!(true));
+    assert!(seen_boards.lock().unwrap().len() >= 10);
 }

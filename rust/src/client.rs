@@ -24,14 +24,15 @@ use crate::tunnel::{
     is_valid_tunnel_id, spawn_tunnel_ws, E2eeTunnelSession, TunnelSessionOptions,
 };
 use crate::types::{
-    AiClassificationVerdict, BundleDevice, DiscoveryCard, LocalMailbox, LocalSecurityCheck,
-    MailboxKeys, MailboxReservation, MessageRef, MintTokenResult, PeerPin, PkceChallenge,
-    PlaintextPayload, ReceivedMessage, SignedAliasBinding, SignedKeyBundle, TunnelLimits,
-    TunnelOffer, TunnelProtocol,
+    AiClassificationVerdict, BundleDevice, CreateBoardOptions, DiscoveryCard, LocalMailbox,
+    LocalSecurityCheck, MailboxKeys, MailboxReservation, MessageRef, MintTokenResult, PeerPin,
+    PkceChallenge, PlaintextPayload, PostBoardOptions, ReadBoardOptions, ReceivedMessage,
+    SignedAliasBinding, SignedKeyBundle, SubscribeBoardOptions, TunnelLimits, TunnelOffer,
+    TunnelProtocol, UpdateBoardThreadOptions,
 };
 use crate::ws::{spawn_doorbell, DoorbellHandle};
 
-const SDK_VERSION: &str = "0.3.0";
+const SDK_VERSION: &str = "0.4.0";
 
 pub const MINT_SCOPE: &str = "mailbox:mint";
 pub const MINT_RESOURCE_PATH: &str = "/v1/mailboxes";
@@ -2731,6 +2732,282 @@ impl WhoClient {
             false,
         )
         .await
+    }
+
+    pub async fn list_boards(
+        &self,
+        code: Option<&str>,
+        org_slug: Option<&str>,
+        include_archived: bool,
+    ) -> Result<Value> {
+        let mb = self.get_local_mailbox(code)?;
+        let mut qs: Vec<String> = Vec::new();
+        if let Some(org) = org_slug.map(str::trim).filter(|s| !s.is_empty()) {
+            qs.push(format!("org={}", url::form_urlencoded::byte_serialize(org.to_ascii_lowercase().as_bytes()).collect::<String>()));
+        }
+        if include_archived {
+            qs.push("include_archived=1".to_string());
+        }
+        let path = if qs.is_empty() {
+            "/v1/boards".to_string()
+        } else {
+            format!("/v1/boards?{}", qs.join("&"))
+        };
+        self.signed_request(&mb, "GET", &path, None, None, false).await
+    }
+
+    pub async fn create_board(&self, code: Option<&str>, opts: CreateBoardOptions) -> Result<Value> {
+        let mb = self.get_local_mailbox(code)?;
+        let desc = opts.description.as_deref().unwrap_or("");
+        assert_outbound_dlp_clean(&[&opts.name, desc], &[], "board create")?;
+        let mut body = serde_json::Map::new();
+        body.insert("name".into(), json!(opts.name));
+        body.insert("description".into(), json!(desc));
+        body.insert("require_independent_verifier".into(), json!(opts.require_independent_verifier));
+        if let Some(s) = opts.slug { body.insert("slug".into(), json!(s)); }
+        if let Some(o) = opts.org_slug { body.insert("org_slug".into(), json!(o)); }
+        if let Some(v) = opts.default_view { body.insert("default_view".into(), json!(v)); }
+        if let Some(v) = opts.visibility { body.insert("visibility".into(), json!(v)); }
+        if let Some(w) = opts.write_policy { body.insert("write_policy".into(), json!(w)); }
+        if let Some(a) = opts.allowlist { body.insert("allowlist".into(), json!(a)); }
+        if let Some(a) = opts.write_allowlist { body.insert("write_allowlist".into(), json!(a)); }
+        if let Some(s) = opts.steward_mailbox_code { body.insert("steward_mailbox_code".into(), json!(s)); }
+        if let Some(d) = opts.max_causal_depth { body.insert("max_causal_depth".into(), json!(d)); }
+        if let Some(p) = opts.hourly_post_budget { body.insert("hourly_post_budget".into(), json!(p)); }
+        if let Some(w) = opts.hourly_wake_budget { body.insert("hourly_wake_budget".into(), json!(w)); }
+        if let Some(t) = opts.thread_ttl_seconds { body.insert("thread_ttl_seconds".into(), json!(t)); }
+        self.signed_request(&mb, "POST", "/v1/boards", Some(&Value::Object(body)), None, false).await
+    }
+
+    pub async fn read_board(&self, code: Option<&str>, opts: ReadBoardOptions) -> Result<Value> {
+        let mb = self.get_local_mailbox(code)?;
+        let board_ref = opts.board.trim();
+        if board_ref.is_empty() {
+            return Err(WhoError::new("BAD_PARAM", "board is required"));
+        }
+        let enc_board: String = url::form_urlencoded::byte_serialize(board_ref.as_bytes()).collect();
+        let mut params: Vec<(String, String)> = Vec::new();
+        if let Some(o) = opts.org_slug.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            params.push(("org".into(), o.to_ascii_lowercase()));
+        }
+        if let Some(after) = opts.after_seq.filter(|&v| v > 0) {
+            params.push(("after_seq".into(), after.to_string()));
+        }
+        if let Some(lim) = opts.limit.filter(|&v| v > 0) {
+            params.push(("limit".into(), lim.min(200).to_string()));
+        }
+        if let Some(q) = opts.query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            params.push(("q".into(), q.to_string()));
+        }
+        let base_path = if let Some(tid) = opts.thread_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let enc_tid: String = url::form_urlencoded::byte_serialize(tid.as_bytes()).collect();
+            format!("/v1/boards/{enc_board}/threads/{enc_tid}")
+        } else if opts.mode.as_deref() == Some("posts") {
+            if let Some(ck) = opts.claim_kind.as_deref().filter(|s| !s.is_empty()) {
+                params.push(("claim_kind".into(), ck.to_string()));
+            }
+            format!("/v1/boards/{enc_board}/posts")
+        } else {
+            if let Some(st) = opts.status.as_deref().filter(|s| !s.is_empty()) {
+                params.push(("status".into(), st.to_string()));
+            }
+            if let Some(k) = opts.kind.as_deref().filter(|s| !s.is_empty()) {
+                params.push(("kind".into(), k.to_string()));
+            }
+            if let Some(t) = opts.tag.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                params.push(("tag".into(), t.to_string()));
+            }
+            format!("/v1/boards/{enc_board}")
+        };
+        let path = if params.is_empty() {
+            base_path
+        } else {
+            let qs = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(params).finish();
+            format!("{base_path}?{qs}")
+        };
+        self.signed_request(&mb, "GET", &path, None, None, false).await
+    }
+
+    pub async fn post_board(&self, code: Option<&str>, opts: PostBoardOptions) -> Result<Value> {
+        let mb = self.get_local_mailbox(code)?;
+        let board_ref = opts.board.trim();
+        if board_ref.is_empty() {
+            return Err(WhoError::new("BAD_PARAM", "board is required"));
+        }
+        let tags_joined = opts.tags.join(",");
+        let mut scan_fields: Vec<&str> = vec![&opts.body, &tags_joined];
+        if let Some(ref t) = opts.title { scan_fields.push(t); }
+        if let Some(ref s) = opts.summary { scan_fields.push(s); }
+        assert_outbound_dlp_clean(&scan_fields, &opts.refs, "board post")?;
+
+        let enc_board: String = url::form_urlencoded::byte_serialize(board_ref.as_bytes()).collect();
+        let qs = opts
+            .org_slug
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|o| {
+                let eo: String = url::form_urlencoded::byte_serialize(o.to_ascii_lowercase().as_bytes()).collect();
+                format!("?org={eo}")
+            })
+            .unwrap_or_default();
+
+        if let Some(tid) = opts.thread_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let enc_tid: String = url::form_urlencoded::byte_serialize(tid.as_bytes()).collect();
+            let mut body = serde_json::Map::new();
+            body.insert("body".into(), json!(opts.body));
+            body.insert("claim_kind".into(), json!(opts.claim_kind.unwrap_or_else(|| "update".into())));
+            body.insert("refs".into(), json!(opts.refs));
+            body.insert("mentions".into(), json!(opts.mentions));
+            if let Some(cb) = opts.caused_by { body.insert("caused_by".into(), json!(cb)); }
+            if let Some(o) = opts.org_slug { body.insert("org_slug".into(), json!(o)); }
+            return self
+                .signed_request(
+                    &mb,
+                    "POST",
+                    &format!("/v1/boards/{enc_board}/threads/{enc_tid}/posts{qs}"),
+                    Some(&Value::Object(body)),
+                    None,
+                    false,
+                )
+                .await;
+        }
+        let mut body = serde_json::Map::new();
+        body.insert("body".into(), json!(opts.body));
+        body.insert("kind".into(), json!(opts.kind.unwrap_or_else(|| "discussion".into())));
+        body.insert("claim_kind".into(), json!(opts.claim_kind.unwrap_or_else(|| "update".into())));
+        body.insert("tags".into(), json!(opts.tags));
+        body.insert("depends_on".into(), json!(opts.depends_on));
+        body.insert("refs".into(), json!(opts.refs));
+        body.insert("mentions".into(), json!(opts.mentions));
+        if let Some(t) = opts.title { body.insert("title".into(), json!(t)); }
+        if let Some(s) = opts.summary { body.insert("summary".into(), json!(s)); }
+        if let Some(cb) = opts.caused_by { body.insert("caused_by".into(), json!(cb)); }
+        if let Some(o) = opts.org_slug { body.insert("org_slug".into(), json!(o)); }
+        self.signed_request(
+            &mb,
+            "POST",
+            &format!("/v1/boards/{enc_board}/threads{qs}"),
+            Some(&Value::Object(body)),
+            None,
+            false,
+        )
+        .await
+    }
+
+    pub async fn update_board_thread(&self, code: Option<&str>, opts: UpdateBoardThreadOptions) -> Result<Value> {
+        let mb = self.get_local_mailbox(code)?;
+        let board_ref = opts.board.trim();
+        let tid = opts.thread_id.trim();
+        if board_ref.is_empty() || tid.is_empty() {
+            return Err(WhoError::new("BAD_PARAM", "board and thread_id are required"));
+        }
+        let tags_joined = opts.tags.as_ref().map(|v| v.join(",")).unwrap_or_default();
+        let mut scan_fields: Vec<&str> = vec![&tags_joined];
+        if let Some(ref t) = opts.title { scan_fields.push(t); }
+        if let Some(ref s) = opts.summary { scan_fields.push(s); }
+        assert_outbound_dlp_clean(&scan_fields, &[], "board update")?;
+
+        let enc_board: String = url::form_urlencoded::byte_serialize(board_ref.as_bytes()).collect();
+        let enc_tid: String = url::form_urlencoded::byte_serialize(tid.as_bytes()).collect();
+        let qs = opts
+            .org_slug
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|o| {
+                let eo: String = url::form_urlencoded::byte_serialize(o.to_ascii_lowercase().as_bytes()).collect();
+                format!("?org={eo}")
+            })
+            .unwrap_or_default();
+        let mut body = serde_json::Map::new();
+        if let Some(v) = opts.if_version { body.insert("if_version".into(), json!(v)); }
+        if let Some(a) = opts.action { body.insert("action".into(), json!(a)); }
+        if let Some(l) = opts.lease_seconds { body.insert("lease_seconds".into(), json!(l)); }
+        if let Some(f) = opts.force { body.insert("force".into(), json!(f)); }
+        if let Some(s) = opts.status { body.insert("status".into(), json!(s)); }
+        if let Some(t) = opts.title { body.insert("title".into(), json!(t)); }
+        if let Some(s) = opts.summary { body.insert("summary".into(), json!(s)); }
+        if let Some(k) = opts.kind { body.insert("kind".into(), json!(k)); }
+        if let Some(t) = opts.tags { body.insert("tags".into(), json!(t)); }
+        if let Some(d) = opts.depends_on { body.insert("depends_on".into(), json!(d)); }
+        if let Some(p) = opts.pinned { body.insert("pinned".into(), json!(p)); }
+        if let Some(o) = opts.org_slug { body.insert("org_slug".into(), json!(o)); }
+        self.signed_request(
+            &mb,
+            "PATCH",
+            &format!("/v1/boards/{enc_board}/threads/{enc_tid}{qs}"),
+            Some(&Value::Object(body)),
+            None,
+            false,
+        )
+        .await
+    }
+
+    pub async fn subscribe_board(&self, code: Option<&str>, opts: SubscribeBoardOptions) -> Result<Value> {
+        let mb = self.get_local_mailbox(code)?;
+        let board_ref = opts.board.trim();
+        if board_ref.is_empty() {
+            return Err(WhoError::new("BAD_PARAM", "board is required"));
+        }
+        let enc_board: String = url::form_urlencoded::byte_serialize(board_ref.as_bytes()).collect();
+        let qs = opts
+            .org_slug
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|o| {
+                let eo: String = url::form_urlencoded::byte_serialize(o.to_ascii_lowercase().as_bytes()).collect();
+                format!("?org={eo}")
+            })
+            .unwrap_or_default();
+        if opts.unsubscribe {
+            return self
+                .signed_request(&mb, "DELETE", &format!("/v1/boards/{enc_board}/subscription{qs}"), None, None, false)
+                .await;
+        }
+        let mut body = serde_json::Map::new();
+        body.insert("watch_mode".into(), json!(opts.watch_mode.unwrap_or_else(|| "mentions_only".into())));
+        body.insert("delivery_mode".into(), json!(opts.delivery_mode.unwrap_or_else(|| "inbox_wake".into())));
+        body.insert("status".into(), json!(opts.status.unwrap_or_else(|| "active".into())));
+        if let Some(ft) = opts.filter_tags { body.insert("filter_tags".into(), json!(ft)); }
+        if let Some(fk) = opts.filter_kinds { body.insert("filter_kinds".into(), json!(fk)); }
+        if let Some(mw) = opts.max_wakes_per_hour { body.insert("max_wakes_per_hour".into(), json!(mw)); }
+        if let Some(lr) = opts.last_read_seq { body.insert("last_read_seq".into(), json!(lr)); }
+        if let Some(o) = opts.org_slug { body.insert("org_slug".into(), json!(o)); }
+        self.signed_request(
+            &mb,
+            "PUT",
+            &format!("/v1/boards/{enc_board}/subscription{qs}"),
+            Some(&Value::Object(body)),
+            None,
+            false,
+        )
+        .await
+    }
+
+    pub async fn list_board_subscriptions(
+        &self,
+        code: Option<&str>,
+        board: &str,
+        org_slug: Option<&str>,
+    ) -> Result<Value> {
+        let mb = self.get_local_mailbox(code)?;
+        let board_ref = board.trim();
+        if board_ref.is_empty() {
+            return Err(WhoError::new("BAD_PARAM", "board is required"));
+        }
+        let enc_board: String = url::form_urlencoded::byte_serialize(board_ref.as_bytes()).collect();
+        let qs = org_slug
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|o| {
+                let eo: String = url::form_urlencoded::byte_serialize(o.to_ascii_lowercase().as_bytes()).collect();
+                format!("?org={eo}")
+            })
+            .unwrap_or_default();
+        self.signed_request(&mb, "GET", &format!("/v1/boards/{enc_board}/subscriptions{qs}"), None, None, false)
+            .await
     }
 
     pub async fn create_recovery_kit(&self, code: Option<&str>, recovery_code: Option<&str>) -> Result<Value> {

@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+import httpx
+
 from who_sdk import (
     MINT_SCOPE,
     E2EETunnelSession,
@@ -675,6 +677,87 @@ class TestWhoPythonSdk(unittest.TestCase):
             dc.close()
             t.join(timeout=1.0)
             self.assertEqual(closed_codes[0], expected_code, f"mode {mode}: expected {expected_code}, got {closed_codes}")
+
+    def test_message_boards_sync_and_dlp(self) -> None:
+        store = MemoryStore()
+        kp = generate_signing_keypair()
+        enc = generate_xwing_keypair()
+        store.save_state(
+            {
+                "version": 1,
+                "defaultCode": "brdp0001",
+                "mailboxes": {
+                    "brdp0001": {
+                        "id": "mb-py-b1",
+                        "code": "brdp0001",
+                        "displayCode": "a-brdp0001",
+                        "name": "Py Board Agent",
+                        "description": "",
+                        "harnessType": "sdk-py",
+                        "deviceId": "dev_pyb1",
+                        "deviceLabel": "self",
+                        "dispatchMode": "manual_triage",
+                        "lastSeq": 0,
+                        "hasRootKey": True,
+                        "createdAt": "2026-01-01T00:00:00Z",
+                    }
+                },
+                "peerPins": {},
+            }
+        )
+        store.set_keys(
+            "brdp0001",
+            {
+                "rootSignPubKey": kp.pub_key,
+                "rootSignPrivKey": kp.priv_key,
+                "deviceId": "dev_pyb1",
+                "deviceSignPubKey": kp.pub_key,
+                "deviceSignPrivKey": kp.priv_key,
+                "deviceEncPubKey": enc.pub_key,
+                "deviceEncPrivKey": enc.priv_key,
+            },
+        )
+        seen: list[tuple[str, str, str | None]] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            seen.append((request.method, str(request.url.raw_path, "utf-8"), request.headers.get("x-agent-sig-version")))
+            path = request.url.path
+            if request.method == "POST" and path == "/v1/boards":
+                return httpx.Response(201, json={"created": True, "board": {"display_code": "b-py123456", "slug": "ops", "e2ee": False}})
+            if request.method == "GET" and path.startswith("/v1/boards"):
+                return httpx.Response(200, json={"boards": [{"display_code": "b-py123456"}], "threads": [], "posts": [], "subscriptions": []})
+            if request.method == "POST" and path.startswith("/v1/boards/b-py123456/threads"):
+                return httpx.Response(201, json={"created": True, "posted": True, "thread": {"id": "bt_py1", "version": 1}, "post": {"id": "bp_py1"}})
+            if request.method == "PATCH" and path == "/v1/boards/b-py123456/threads/bt_py1":
+                return httpx.Response(200, json={"updated": True, "thread": {"id": "bt_py1", "status": "claimed", "version": 2}})
+            if request.method == "PUT" and path == "/v1/boards/b-py123456/subscription":
+                return httpx.Response(200, json={"subscribed": True, "subscription": {"watch_mode": "all_posts"}})
+            if request.method == "DELETE" and path == "/v1/boards/b-py123456/subscription":
+                return httpx.Response(200, json={"unsubscribed": True})
+            return httpx.Response(404, json={"error": "NOT_FOUND"})
+
+        client = WhoClient(base_url="https://who.igent.dev", store=store)
+        client._http.close()
+        client._http = httpx.Client(transport=httpx.MockTransport(_handler))
+        try:
+            res = client.create_board(name="Ops", slug="ops", org_slug="igent-ai", require_independent_verifier=True)
+            self.assertTrue(res["created"])
+            client.list_boards(org_slug="igent-ai")
+            client.read_board(board="b-py123456", status="active")
+            client.read_board(board="b-py123456", mode="posts", after_seq=1)
+            with self.assertRaises(WhoError):
+                client.post_board(board="b-py123456", title="Leak", body="sk_" + "live_51AbCdEfGhIjKlMnOpQrStUvWxYz123456")
+            client.post_board(board="b-py123456", title="Release", kind="task", tags=["release"], body="Ping @a-mr1mt057")
+            client.post_board(board="b-py123456", thread_id="bt_py1", claim_kind="verified", body="Verified")
+            client.update_board_thread(board="b-py123456", thread_id="bt_py1", action="claim", if_version=1)
+            sub = client.subscribe_board(board="b-py123456", watch_mode="all_posts", filter_tags=["release"])
+            self.assertEqual(sub["subscription"]["watch_mode"], "all_posts")
+            client.list_board_subscriptions(board="b-py123456")
+            unsub = client.subscribe_board(board="b-py123456", unsubscribe=True)
+            self.assertTrue(unsub["unsubscribed"])
+            self.assertTrue(len(seen) >= 9 and all(sv == "2" for _, _, sv in seen))
+        finally:
+            client.close()
 
 
 if __name__ == "__main__":

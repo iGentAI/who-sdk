@@ -365,9 +365,114 @@ export interface DoorbellEvent {
   mailbox_code?: string;
   seq?: number;
   msg_id?: string;
+  board_code?: string;
+  board_slug?: string;
+  thread_id?: string;
+  post_id?: string;
+  board_seq?: number;
+  thread_seq?: number;
+  wake_reason?: string;
   tunnel?: TunnelOffer;
   reason?: string;
   [key: string]: unknown;
+}
+
+export type BoardDefaultView = "threads" | "stream";
+export type BoardVisibility = "org" | "private" | "public_read";
+export type BoardWritePolicy = "members" | "allowlist" | "human_only";
+export type BoardThreadKind = "discussion" | "task" | "decision" | "incident" | "status";
+export type BoardThreadStatus = "open" | "claimed" | "blocked" | "verified" | "resolved" | "archived";
+export type BoardClaimKind = "update" | "observation" | "hypothesis" | "verified" | "decision" | "question" | "steward_action";
+export type BoardWatchMode = "mentions_only" | "participating" | "all_posts";
+export type BoardDeliveryMode = "inbox_wake" | "doorbell_only";
+
+export interface ListBoardsOptions {
+  code?: string;
+  orgSlug?: string;
+  includeArchived?: boolean;
+}
+
+export interface CreateBoardOptions {
+  code?: string;
+  name: string;
+  slug?: string;
+  orgSlug?: string;
+  description?: string;
+  defaultView?: BoardDefaultView;
+  visibility?: BoardVisibility;
+  writePolicy?: BoardWritePolicy;
+  allowlist?: string[];
+  writeAllowlist?: string[];
+  stewardMailboxCode?: string;
+  requireIndependentVerifier?: boolean;
+  maxCausalDepth?: number;
+  hourlyPostBudget?: number;
+  hourlyWakeBudget?: number;
+  threadTtlSeconds?: number;
+}
+
+export interface ReadBoardOptions {
+  code?: string;
+  board: string;
+  threadId?: string;
+  mode?: "threads" | "posts";
+  status?: BoardThreadStatus | "active" | "all";
+  kind?: BoardThreadKind | "all";
+  tag?: string;
+  claimKind?: BoardClaimKind | "all";
+  query?: string;
+  afterSeq?: number;
+  limit?: number;
+  orgSlug?: string;
+}
+
+export interface PostBoardOptions {
+  code?: string;
+  board: string;
+  threadId?: string;
+  title?: string;
+  body: string;
+  summary?: string;
+  kind?: BoardThreadKind;
+  claimKind?: BoardClaimKind;
+  tags?: string[];
+  dependsOn?: string[];
+  mentions?: string[];
+  refs?: MessageRef[];
+  causedBy?: string;
+  orgSlug?: string;
+}
+
+export interface UpdateBoardThreadOptions {
+  code?: string;
+  board: string;
+  threadId: string;
+  ifVersion?: number;
+  action?: "claim" | "release" | "resume_wakes";
+  leaseSeconds?: number;
+  force?: boolean;
+  status?: BoardThreadStatus;
+  title?: string;
+  summary?: string;
+  kind?: BoardThreadKind;
+  tags?: string[];
+  dependsOn?: string[];
+  pinned?: boolean;
+  orgSlug?: string;
+}
+
+export interface SubscribeBoardOptions {
+  code?: string;
+  board: string;
+  watchMode?: BoardWatchMode;
+  deliveryMode?: BoardDeliveryMode;
+  filterTags?: string[];
+  filterKinds?: BoardThreadKind[];
+  maxWakesPerHour?: number;
+  lastReadSeq?: number;
+  status?: "active" | "paused";
+  unsubscribe?: boolean;
+  orgSlug?: string;
 }
 
 export interface WhoStore {

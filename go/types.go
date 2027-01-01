@@ -358,3 +358,92 @@ type MintTokenResult struct {
 }
 
 type DoorbellEvent map[string]any
+
+type ListBoardsOptions struct {
+	Code            string
+	OrgSlug         string
+	IncludeArchived bool
+}
+
+type CreateBoardOptions struct {
+	Code                       string
+	Name                       string
+	Slug                       string
+	OrgSlug                    string
+	Description                string
+	DefaultView                string
+	Visibility                 string
+	WritePolicy                string
+	Allowlist                  []string
+	WriteAllowlist             []string
+	StewardMailboxCode         string
+	RequireIndependentVerifier bool
+	MaxCausalDepth             int
+	HourlyPostBudget           int
+	HourlyWakeBudget           int
+	ThreadTTLSeconds           *int
+}
+
+type ReadBoardOptions struct {
+	Code      string
+	Board     string
+	ThreadID  string
+	Mode      string
+	Status    string
+	Kind      string
+	Tag       string
+	ClaimKind string
+	Query     string
+	AfterSeq  int64
+	Limit     int
+	OrgSlug   string
+}
+
+type PostBoardOptions struct {
+	Code      string
+	Board     string
+	ThreadID  string
+	Title     string
+	Body      string
+	Summary   string
+	Kind      string
+	ClaimKind string
+	Tags      []string
+	DependsOn []string
+	Mentions  []string
+	Refs      []MessageRef
+	CausedBy  string
+	OrgSlug   string
+}
+
+type UpdateBoardThreadOptions struct {
+	Code         string
+	Board        string
+	ThreadID     string
+	IfVersion    *int
+	Action       string
+	LeaseSeconds int
+	Force        bool
+	Status       string
+	Title        *string
+	Summary      *string
+	Kind         string
+	Tags         []string
+	DependsOn    []string
+	Pinned       *bool
+	OrgSlug      string
+}
+
+type SubscribeBoardOptions struct {
+	Code            string
+	Board           string
+	WatchMode       string
+	DeliveryMode    string
+	FilterTags      []string
+	FilterKinds     []string
+	MaxWakesPerHour int
+	LastReadSeq     *int64
+	Status          string
+	Unsubscribe     bool
+	OrgSlug         string
+}

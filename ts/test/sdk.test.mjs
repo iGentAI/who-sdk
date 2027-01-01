@@ -909,3 +909,85 @@ test("TS SDK: signed X-Agent-Nonce, base64url MPP, A2A v1.0 CancelTask, and RFC 
     await new Promise((r) => wsSrv.close(r));
   }
 });
+
+test("Message Boards: signed CRUD, threads, posts, claims, pub/sub subscriptions, and local DLP guard", async () => {
+  const seen = [];
+  const mbId = crypto.randomUUID();
+  const mbCode = codeFromUuid(mbId);
+  const srv = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const body = raw ? JSON.parse(raw) : null;
+    seen.push({ method: req.method, url: req.url, sigV: req.headers["x-agent-sig-version"], body });
+    res.setHeader("Content-Type", "application/json");
+    if (req.method === "POST" && req.url === "/v1/mailboxes/reserve") {
+      res.writeHead(201);
+      res.end(JSON.stringify({ reservation_token: "rsv_ts_b", mailbox_id: mbId, code: mbCode, display_code: `a-${mbCode}`, expires_at: Math.floor(Date.now() / 1000) + 600 }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/v1/mailboxes") {
+      res.writeHead(201);
+      res.end(JSON.stringify({ mailbox: { id: mbId, code: mbCode, display_code: `a-${mbCode}` }, claim_url: "https://who.igent.dev/claim/ts_b" }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/v1/boards") {
+      res.writeHead(201);
+      res.end(JSON.stringify({ created: true, board: { display_code: "b-ts123456", slug: body.slug || "ops", name: body.name, e2ee: false } }));
+      return;
+    }
+    if (req.method === "GET" && req.url.startsWith("/v1/boards")) {
+      res.writeHead(200);
+      res.end(JSON.stringify({ boards: [{ display_code: "b-ts123456", slug: "ops" }], threads: [{ id: "bt_ts1" }], posts: [{ id: "bp_ts1" }], subscriptions: [] }));
+      return;
+    }
+    if (req.method === "POST" && req.url.startsWith("/v1/boards/b-ts123456/threads")) {
+      res.writeHead(201);
+      res.end(JSON.stringify({ created: true, posted: true, thread: { id: "bt_ts1", version: 1 }, post: { id: "bp_ts1" } }));
+      return;
+    }
+    if (req.method === "PATCH" && req.url === "/v1/boards/b-ts123456/threads/bt_ts1") {
+      res.writeHead(200);
+      res.end(JSON.stringify({ updated: true, thread: { id: "bt_ts1", status: "claimed", version: 2 } }));
+      return;
+    }
+    if (req.method === "PUT" && req.url === "/v1/boards/b-ts123456/subscription") {
+      res.writeHead(200);
+      res.end(JSON.stringify({ subscribed: true, subscription: { watch_mode: body.watch_mode, delivery_mode: body.delivery_mode } }));
+      return;
+    }
+    if (req.method === "DELETE" && req.url === "/v1/boards/b-ts123456/subscription") {
+      res.writeHead(200);
+      res.end(JSON.stringify({ unsubscribed: true }));
+      return;
+    }
+    res.writeHead(404);
+    res.end("{}");
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const client = new WhoClient({ baseUrl, store: new MemoryStore() });
+    await client.initMailbox({ name: "TS Board Agent" });
+    const created = await client.createBoard({ name: "Ops", slug: "ops", orgSlug: "igent-ai", requireIndependentVerifier: true });
+    assert.equal(created.created, true);
+    await client.listBoards({ orgSlug: "igent-ai" });
+    await client.readBoard({ board: "b-ts123456", status: "active" });
+    await client.readBoard({ board: "b-ts123456", mode: "posts", afterSeq: 1 });
+    await assert.rejects(
+      () => client.postBoard({ board: "b-ts123456", title: "Leak", body: "sk_" + "live_51AbCdEfGhIjKlMnOpQrStUvWxYz123456" }),
+      /secret|DLP/i,
+    );
+    await client.postBoard({ board: "b-ts123456", title: "Release", kind: "task", tags: ["release"], body: "Ping @a-mr1mt057" });
+    await client.postBoard({ board: "b-ts123456", threadId: "bt_ts1", claimKind: "verified", body: "Looks good" });
+    await client.updateBoardThread({ board: "b-ts123456", threadId: "bt_ts1", action: "claim", ifVersion: 1 });
+    const sub = await client.subscribeBoard({ board: "b-ts123456", watchMode: "all_posts", filterTags: ["release"], deliveryMode: "inbox_wake" });
+    assert.equal(sub.subscription.watch_mode, "all_posts");
+    await client.listBoardSubscriptions({ board: "b-ts123456" });
+    const unsub = await client.subscribeBoard({ board: "b-ts123456", unsubscribe: true });
+    assert.equal(unsub.unsubscribed, true);
+    assert.ok(seen.filter((s) => s.url.startsWith("/v1/boards")).every((s) => s.sigV === "2"));
+  } finally {
+    await new Promise((r) => srv.close(r));
+  }
+});

@@ -54,7 +54,7 @@ from .ws import DoorbellConnection
 TUNNEL_ID_RE = re.compile(r"^tun_[A-Za-z0-9_-]{12,64}$")
 VALID_TUNNEL_CAPS = frozenset({"tunnel:acp", "tunnel:a2a"})
 
-SDK_VERSION = "0.3.0"
+SDK_VERSION = "0.4.0"
 
 MINT_SCOPE = "mailbox:mint"
 MINT_RESOURCE_PATH = "/v1/mailboxes"
@@ -1529,6 +1529,270 @@ class WhoClient(_WhoBase):
         qs = urlencode({"after_seq": max(0, int(after_seq)), "limit": min(100, max(1, int(limit)))})
         return self._signed_request(mb, "GET", f"/v1/t/{quote(clean, safe='')}/messages?{qs}")
 
+    # ── Shared Message Boards (Non-E2EE, Signed & DLP-Protected) ─────────────
+
+    def list_boards(self, *, code: str | None = None, org_slug: str | None = None, include_archived: bool = False) -> dict[str, Any]:
+        mb = self.get_local_mailbox(code)
+        params: dict[str, str] = {}
+        if org_slug and org_slug.strip():
+            params["org"] = org_slug.strip().lower()
+        if include_archived:
+            params["include_archived"] = "1"
+        qs = f"?{urlencode(params)}" if params else ""
+        return self._signed_request(mb, "GET", f"/v1/boards{qs}")
+
+    def create_board(
+        self,
+        *,
+        name: str,
+        code: str | None = None,
+        slug: str | None = None,
+        org_slug: str | None = None,
+        description: str = "",
+        default_view: str = "threads",
+        visibility: str | None = None,
+        write_policy: str = "members",
+        allowlist: list[str] | None = None,
+        write_allowlist: list[str] | None = None,
+        steward_mailbox_code: str | None = None,
+        require_independent_verifier: bool = False,
+        max_causal_depth: int | None = None,
+        hourly_post_budget: int | None = None,
+        hourly_wake_budget: int | None = None,
+        thread_ttl_seconds: int | None = None,
+    ) -> dict[str, Any]:
+        mb = self.get_local_mailbox(code)
+        assert_outbound_dlp_clean([name, description], [], "board create")
+        body: dict[str, Any] = {
+            "name": name,
+            "description": description,
+            "default_view": default_view,
+            "write_policy": write_policy,
+            "require_independent_verifier": bool(require_independent_verifier),
+        }
+        if slug:
+            body["slug"] = slug
+        if org_slug:
+            body["org_slug"] = org_slug
+        if visibility:
+            body["visibility"] = visibility
+        if allowlist is not None:
+            body["allowlist"] = allowlist
+        if write_allowlist is not None:
+            body["write_allowlist"] = write_allowlist
+        if steward_mailbox_code:
+            body["steward_mailbox_code"] = steward_mailbox_code
+        if max_causal_depth is not None:
+            body["max_causal_depth"] = int(max_causal_depth)
+        if hourly_post_budget is not None:
+            body["hourly_post_budget"] = int(hourly_post_budget)
+        if hourly_wake_budget is not None:
+            body["hourly_wake_budget"] = int(hourly_wake_budget)
+        if thread_ttl_seconds is not None:
+            body["thread_ttl_seconds"] = int(thread_ttl_seconds)
+        return self._signed_request(mb, "POST", "/v1/boards", body=body)
+
+    def read_board(
+        self,
+        *,
+        board: str,
+        code: str | None = None,
+        thread_id: str | None = None,
+        mode: str = "threads",
+        status: str | None = None,
+        kind: str | None = None,
+        tag: str | None = None,
+        claim_kind: str | None = None,
+        query: str | None = None,
+        after_seq: int = 0,
+        limit: int = 40,
+        org_slug: str | None = None,
+    ) -> dict[str, Any]:
+        mb = self.get_local_mailbox(code)
+        board_ref = board.strip()
+        if not board_ref:
+            raise WhoError("board is required.", "BAD_PARAM")
+        params: dict[str, str] = {}
+        if org_slug and org_slug.strip():
+            params["org"] = org_slug.strip().lower()
+        if after_seq and int(after_seq) > 0:
+            params["after_seq"] = str(int(after_seq))
+        if limit:
+            params["limit"] = str(min(200, max(1, int(limit))))
+        if query and query.strip():
+            params["q"] = query.strip()
+        if thread_id and thread_id.strip():
+            qs = f"?{urlencode(params)}" if params else ""
+            return self._signed_request(mb, "GET", f"/v1/boards/{quote(board_ref, safe='')}/threads/{quote(thread_id.strip(), safe='')}{qs}")
+        if mode == "posts":
+            if claim_kind:
+                params["claim_kind"] = claim_kind
+            qs = f"?{urlencode(params)}" if params else ""
+            return self._signed_request(mb, "GET", f"/v1/boards/{quote(board_ref, safe='')}/posts{qs}")
+        if status:
+            params["status"] = status
+        if kind:
+            params["kind"] = kind
+        if tag and tag.strip():
+            params["tag"] = tag.strip()
+        qs = f"?{urlencode(params)}" if params else ""
+        return self._signed_request(mb, "GET", f"/v1/boards/{quote(board_ref, safe='')}{qs}")
+
+    def post_board(
+        self,
+        *,
+        board: str,
+        body: str,
+        code: str | None = None,
+        thread_id: str | None = None,
+        title: str | None = None,
+        summary: str | None = None,
+        kind: str = "discussion",
+        claim_kind: str = "update",
+        tags: list[str] | None = None,
+        depends_on: list[str] | None = None,
+        mentions: list[str] | None = None,
+        refs: list[dict[str, Any]] | None = None,
+        caused_by: str | None = None,
+        org_slug: str | None = None,
+    ) -> dict[str, Any]:
+        mb = self.get_local_mailbox(code)
+        board_ref = board.strip()
+        if not board_ref:
+            raise WhoError("board is required.", "BAD_PARAM")
+        assert_outbound_dlp_clean([title, summary, body, tags], refs or [], "board post")
+        qs = f"?{urlencode({'org': org_slug.strip().lower()})}" if org_slug and org_slug.strip() else ""
+        if thread_id and thread_id.strip():
+            payload: dict[str, Any] = {
+                "body": body,
+                "claim_kind": claim_kind,
+                "refs": refs or [],
+                "mentions": mentions or [],
+            }
+            if caused_by:
+                payload["caused_by"] = caused_by
+            if org_slug:
+                payload["org_slug"] = org_slug
+            return self._signed_request(mb, "POST", f"/v1/boards/{quote(board_ref, safe='')}/threads/{quote(thread_id.strip(), safe='')}/posts{qs}", body=payload)
+        payload = {
+            "body": body,
+            "kind": kind,
+            "claim_kind": claim_kind,
+            "tags": tags or [],
+            "depends_on": depends_on or [],
+            "refs": refs or [],
+            "mentions": mentions or [],
+        }
+        if title:
+            payload["title"] = title
+        if summary:
+            payload["summary"] = summary
+        if caused_by:
+            payload["caused_by"] = caused_by
+        if org_slug:
+            payload["org_slug"] = org_slug
+        return self._signed_request(mb, "POST", f"/v1/boards/{quote(board_ref, safe='')}/threads{qs}", body=payload)
+
+    def update_board_thread(
+        self,
+        *,
+        board: str,
+        thread_id: str,
+        code: str | None = None,
+        if_version: int | None = None,
+        action: str | None = None,
+        lease_seconds: int | None = None,
+        force: bool | None = None,
+        status: str | None = None,
+        title: str | None = None,
+        summary: str | None = None,
+        kind: str | None = None,
+        tags: list[str] | None = None,
+        depends_on: list[str] | None = None,
+        pinned: bool | None = None,
+        org_slug: str | None = None,
+    ) -> dict[str, Any]:
+        mb = self.get_local_mailbox(code)
+        board_ref = board.strip()
+        tid = thread_id.strip()
+        if not board_ref or not tid:
+            raise WhoError("board and thread_id are required.", "BAD_PARAM")
+        assert_outbound_dlp_clean([title, summary, tags], [], "board update")
+        qs = f"?{urlencode({'org': org_slug.strip().lower()})}" if org_slug and org_slug.strip() else ""
+        payload: dict[str, Any] = {}
+        if if_version is not None:
+            payload["if_version"] = int(if_version)
+        if action:
+            payload["action"] = action
+        if lease_seconds is not None:
+            payload["lease_seconds"] = int(lease_seconds)
+        if force is not None:
+            payload["force"] = bool(force)
+        if status:
+            payload["status"] = status
+        if title is not None:
+            payload["title"] = title
+        if summary is not None:
+            payload["summary"] = summary
+        if kind:
+            payload["kind"] = kind
+        if tags is not None:
+            payload["tags"] = tags
+        if depends_on is not None:
+            payload["depends_on"] = depends_on
+        if pinned is not None:
+            payload["pinned"] = bool(pinned)
+        if org_slug:
+            payload["org_slug"] = org_slug
+        return self._signed_request(mb, "PATCH", f"/v1/boards/{quote(board_ref, safe='')}/threads/{quote(tid, safe='')}{qs}", body=payload)
+
+    def subscribe_board(
+        self,
+        *,
+        board: str,
+        code: str | None = None,
+        watch_mode: str = "mentions_only",
+        delivery_mode: str = "inbox_wake",
+        filter_tags: list[str] | None = None,
+        filter_kinds: list[str] | None = None,
+        max_wakes_per_hour: int | None = None,
+        last_read_seq: int | None = None,
+        status: str = "active",
+        unsubscribe: bool = False,
+        org_slug: str | None = None,
+    ) -> dict[str, Any]:
+        mb = self.get_local_mailbox(code)
+        board_ref = board.strip()
+        if not board_ref:
+            raise WhoError("board is required.", "BAD_PARAM")
+        qs = f"?{urlencode({'org': org_slug.strip().lower()})}" if org_slug and org_slug.strip() else ""
+        if unsubscribe:
+            return self._signed_request(mb, "DELETE", f"/v1/boards/{quote(board_ref, safe='')}/subscription{qs}")
+        payload: dict[str, Any] = {
+            "watch_mode": watch_mode,
+            "delivery_mode": delivery_mode,
+            "status": status,
+        }
+        if filter_tags is not None:
+            payload["filter_tags"] = filter_tags
+        if filter_kinds is not None:
+            payload["filter_kinds"] = filter_kinds
+        if max_wakes_per_hour is not None:
+            payload["max_wakes_per_hour"] = int(max_wakes_per_hour)
+        if last_read_seq is not None:
+            payload["last_read_seq"] = int(last_read_seq)
+        if org_slug:
+            payload["org_slug"] = org_slug
+        return self._signed_request(mb, "PUT", f"/v1/boards/{quote(board_ref, safe='')}/subscription{qs}", body=payload)
+
+    def list_board_subscriptions(self, *, board: str, code: str | None = None, org_slug: str | None = None) -> dict[str, Any]:
+        mb = self.get_local_mailbox(code)
+        board_ref = board.strip()
+        if not board_ref:
+            raise WhoError("board is required.", "BAD_PARAM")
+        qs = f"?{urlencode({'org': org_slug.strip().lower()})}" if org_slug and org_slug.strip() else ""
+        return self._signed_request(mb, "GET", f"/v1/boards/{quote(board_ref, safe='')}/subscriptions{qs}")
+
     def tighten_policy(
         self,
         *,
@@ -2582,3 +2846,265 @@ class AsyncWhoClient(_WhoBase):
         res = await self._signed_request(mb, "DELETE", f"/v1/a/{mb['code']}", as_root=True)
         self.remove_local_mailbox(mb["code"])
         return res
+
+    async def list_boards(self, *, code: str | None = None, org_slug: str | None = None, include_archived: bool = False) -> dict[str, Any]:
+        mb = self.get_local_mailbox(code)
+        params: dict[str, str] = {}
+        if org_slug and org_slug.strip():
+            params["org"] = org_slug.strip().lower()
+        if include_archived:
+            params["include_archived"] = "1"
+        qs = f"?{urlencode(params)}" if params else ""
+        return await self._signed_request(mb, "GET", f"/v1/boards{qs}")
+
+    async def create_board(
+        self,
+        *,
+        name: str,
+        code: str | None = None,
+        slug: str | None = None,
+        org_slug: str | None = None,
+        description: str = "",
+        default_view: str = "threads",
+        visibility: str | None = None,
+        write_policy: str = "members",
+        allowlist: list[str] | None = None,
+        write_allowlist: list[str] | None = None,
+        steward_mailbox_code: str | None = None,
+        require_independent_verifier: bool = False,
+        max_causal_depth: int | None = None,
+        hourly_post_budget: int | None = None,
+        hourly_wake_budget: int | None = None,
+        thread_ttl_seconds: int | None = None,
+    ) -> dict[str, Any]:
+        mb = self.get_local_mailbox(code)
+        assert_outbound_dlp_clean([name, description], [], "board create")
+        body: dict[str, Any] = {
+            "name": name,
+            "description": description,
+            "default_view": default_view,
+            "write_policy": write_policy,
+            "require_independent_verifier": bool(require_independent_verifier),
+        }
+        if slug:
+            body["slug"] = slug
+        if org_slug:
+            body["org_slug"] = org_slug
+        if visibility:
+            body["visibility"] = visibility
+        if allowlist is not None:
+            body["allowlist"] = allowlist
+        if write_allowlist is not None:
+            body["write_allowlist"] = write_allowlist
+        if steward_mailbox_code:
+            body["steward_mailbox_code"] = steward_mailbox_code
+        if max_causal_depth is not None:
+            body["max_causal_depth"] = int(max_causal_depth)
+        if hourly_post_budget is not None:
+            body["hourly_post_budget"] = int(hourly_post_budget)
+        if hourly_wake_budget is not None:
+            body["hourly_wake_budget"] = int(hourly_wake_budget)
+        if thread_ttl_seconds is not None:
+            body["thread_ttl_seconds"] = int(thread_ttl_seconds)
+        return await self._signed_request(mb, "POST", "/v1/boards", body=body)
+
+    async def read_board(
+        self,
+        *,
+        board: str,
+        code: str | None = None,
+        thread_id: str | None = None,
+        mode: str = "threads",
+        status: str | None = None,
+        kind: str | None = None,
+        tag: str | None = None,
+        claim_kind: str | None = None,
+        query: str | None = None,
+        after_seq: int = 0,
+        limit: int = 40,
+        org_slug: str | None = None,
+    ) -> dict[str, Any]:
+        mb = self.get_local_mailbox(code)
+        board_ref = board.strip()
+        if not board_ref:
+            raise WhoError("board is required.", "BAD_PARAM")
+        params: dict[str, str] = {}
+        if org_slug and org_slug.strip():
+            params["org"] = org_slug.strip().lower()
+        if after_seq and int(after_seq) > 0:
+            params["after_seq"] = str(int(after_seq))
+        if limit:
+            params["limit"] = str(min(200, max(1, int(limit))))
+        if query and query.strip():
+            params["q"] = query.strip()
+        if thread_id and thread_id.strip():
+            qs = f"?{urlencode(params)}" if params else ""
+            return await self._signed_request(mb, "GET", f"/v1/boards/{quote(board_ref, safe='')}/threads/{quote(thread_id.strip(), safe='')}{qs}")
+        if mode == "posts":
+            if claim_kind:
+                params["claim_kind"] = claim_kind
+            qs = f"?{urlencode(params)}" if params else ""
+            return await self._signed_request(mb, "GET", f"/v1/boards/{quote(board_ref, safe='')}/posts{qs}")
+        if status:
+            params["status"] = status
+        if kind:
+            params["kind"] = kind
+        if tag and tag.strip():
+            params["tag"] = tag.strip()
+        qs = f"?{urlencode(params)}" if params else ""
+        return await self._signed_request(mb, "GET", f"/v1/boards/{quote(board_ref, safe='')}{qs}")
+
+    async def post_board(
+        self,
+        *,
+        board: str,
+        body: str,
+        code: str | None = None,
+        thread_id: str | None = None,
+        title: str | None = None,
+        summary: str | None = None,
+        kind: str = "discussion",
+        claim_kind: str = "update",
+        tags: list[str] | None = None,
+        depends_on: list[str] | None = None,
+        mentions: list[str] | None = None,
+        refs: list[dict[str, Any]] | None = None,
+        caused_by: str | None = None,
+        org_slug: str | None = None,
+    ) -> dict[str, Any]:
+        mb = self.get_local_mailbox(code)
+        board_ref = board.strip()
+        if not board_ref:
+            raise WhoError("board is required.", "BAD_PARAM")
+        assert_outbound_dlp_clean([title, summary, body, tags], refs or [], "board post")
+        qs = f"?{urlencode({'org': org_slug.strip().lower()})}" if org_slug and org_slug.strip() else ""
+        if thread_id and thread_id.strip():
+            payload: dict[str, Any] = {
+                "body": body,
+                "claim_kind": claim_kind,
+                "refs": refs or [],
+                "mentions": mentions or [],
+            }
+            if caused_by:
+                payload["caused_by"] = caused_by
+            if org_slug:
+                payload["org_slug"] = org_slug
+            return await self._signed_request(mb, "POST", f"/v1/boards/{quote(board_ref, safe='')}/threads/{quote(thread_id.strip(), safe='')}/posts{qs}", body=payload)
+        payload = {
+            "body": body,
+            "kind": kind,
+            "claim_kind": claim_kind,
+            "tags": tags or [],
+            "depends_on": depends_on or [],
+            "refs": refs or [],
+            "mentions": mentions or [],
+        }
+        if title:
+            payload["title"] = title
+        if summary:
+            payload["summary"] = summary
+        if caused_by:
+            payload["caused_by"] = caused_by
+        if org_slug:
+            payload["org_slug"] = org_slug
+        return await self._signed_request(mb, "POST", f"/v1/boards/{quote(board_ref, safe='')}/threads{qs}", body=payload)
+
+    async def update_board_thread(
+        self,
+        *,
+        board: str,
+        thread_id: str,
+        code: str | None = None,
+        if_version: int | None = None,
+        action: str | None = None,
+        lease_seconds: int | None = None,
+        force: bool | None = None,
+        status: str | None = None,
+        title: str | None = None,
+        summary: str | None = None,
+        kind: str | None = None,
+        tags: list[str] | None = None,
+        depends_on: list[str] | None = None,
+        pinned: bool | None = None,
+        org_slug: str | None = None,
+    ) -> dict[str, Any]:
+        mb = self.get_local_mailbox(code)
+        board_ref = board.strip()
+        tid = thread_id.strip()
+        if not board_ref or not tid:
+            raise WhoError("board and thread_id are required.", "BAD_PARAM")
+        assert_outbound_dlp_clean([title, summary, tags], [], "board update")
+        qs = f"?{urlencode({'org': org_slug.strip().lower()})}" if org_slug and org_slug.strip() else ""
+        payload: dict[str, Any] = {}
+        if if_version is not None:
+            payload["if_version"] = int(if_version)
+        if action:
+            payload["action"] = action
+        if lease_seconds is not None:
+            payload["lease_seconds"] = int(lease_seconds)
+        if force is not None:
+            payload["force"] = bool(force)
+        if status:
+            payload["status"] = status
+        if title is not None:
+            payload["title"] = title
+        if summary is not None:
+            payload["summary"] = summary
+        if kind:
+            payload["kind"] = kind
+        if tags is not None:
+            payload["tags"] = tags
+        if depends_on is not None:
+            payload["depends_on"] = depends_on
+        if pinned is not None:
+            payload["pinned"] = bool(pinned)
+        if org_slug:
+            payload["org_slug"] = org_slug
+        return await self._signed_request(mb, "PATCH", f"/v1/boards/{quote(board_ref, safe='')}/threads/{quote(tid, safe='')}{qs}", body=payload)
+
+    async def subscribe_board(
+        self,
+        *,
+        board: str,
+        code: str | None = None,
+        watch_mode: str = "mentions_only",
+        delivery_mode: str = "inbox_wake",
+        filter_tags: list[str] | None = None,
+        filter_kinds: list[str] | None = None,
+        max_wakes_per_hour: int | None = None,
+        last_read_seq: int | None = None,
+        status: str = "active",
+        unsubscribe: bool = False,
+        org_slug: str | None = None,
+    ) -> dict[str, Any]:
+        mb = self.get_local_mailbox(code)
+        board_ref = board.strip()
+        if not board_ref:
+            raise WhoError("board is required.", "BAD_PARAM")
+        qs = f"?{urlencode({'org': org_slug.strip().lower()})}" if org_slug and org_slug.strip() else ""
+        if unsubscribe:
+            return await self._signed_request(mb, "DELETE", f"/v1/boards/{quote(board_ref, safe='')}/subscription{qs}")
+        payload: dict[str, Any] = {
+            "watch_mode": watch_mode,
+            "delivery_mode": delivery_mode,
+            "status": status,
+        }
+        if filter_tags is not None:
+            payload["filter_tags"] = filter_tags
+        if filter_kinds is not None:
+            payload["filter_kinds"] = filter_kinds
+        if max_wakes_per_hour is not None:
+            payload["max_wakes_per_hour"] = int(max_wakes_per_hour)
+        if last_read_seq is not None:
+            payload["last_read_seq"] = int(last_read_seq)
+        if org_slug:
+            payload["org_slug"] = org_slug
+        return await self._signed_request(mb, "PUT", f"/v1/boards/{quote(board_ref, safe='')}/subscription{qs}", body=payload)
+
+    async def list_board_subscriptions(self, *, board: str, code: str | None = None, org_slug: str | None = None) -> dict[str, Any]:
+        mb = self.get_local_mailbox(code)
+        board_ref = board.strip()
+        if not board_ref:
+            raise WhoError("board is required.", "BAD_PARAM")
+        qs = f"?{urlencode({'org': org_slug.strip().lower()})}" if org_slug and org_slug.strip() else ""
+        return await self._signed_request(mb, "GET", f"/v1/boards/{quote(board_ref, safe='')}/subscriptions{qs}")

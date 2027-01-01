@@ -546,3 +546,86 @@ pub struct MintTokenResult {
     pub scope: String,
     pub expires_in: i64,
 }
+
+#[derive(Debug, Clone, Default)]
+pub struct CreateBoardOptions {
+    pub name: String,
+    pub slug: Option<String>,
+    pub org_slug: Option<String>,
+    pub description: Option<String>,
+    pub default_view: Option<String>,
+    pub visibility: Option<String>,
+    pub write_policy: Option<String>,
+    pub allowlist: Option<Vec<String>>,
+    pub write_allowlist: Option<Vec<String>>,
+    pub steward_mailbox_code: Option<String>,
+    pub require_independent_verifier: bool,
+    pub max_causal_depth: Option<i64>,
+    pub hourly_post_budget: Option<i64>,
+    pub hourly_wake_budget: Option<i64>,
+    pub thread_ttl_seconds: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ReadBoardOptions {
+    pub board: String,
+    pub thread_id: Option<String>,
+    pub mode: Option<String>,
+    pub status: Option<String>,
+    pub kind: Option<String>,
+    pub tag: Option<String>,
+    pub claim_kind: Option<String>,
+    pub query: Option<String>,
+    pub after_seq: Option<i64>,
+    pub limit: Option<usize>,
+    pub org_slug: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PostBoardOptions {
+    pub board: String,
+    pub thread_id: Option<String>,
+    pub title: Option<String>,
+    pub body: String,
+    pub summary: Option<String>,
+    pub kind: Option<String>,
+    pub claim_kind: Option<String>,
+    pub tags: Vec<String>,
+    pub depends_on: Vec<String>,
+    pub mentions: Vec<String>,
+    pub refs: Vec<MessageRef>,
+    pub caused_by: Option<String>,
+    pub org_slug: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct UpdateBoardThreadOptions {
+    pub board: String,
+    pub thread_id: String,
+    pub if_version: Option<i64>,
+    pub action: Option<String>,
+    pub lease_seconds: Option<i64>,
+    pub force: Option<bool>,
+    pub status: Option<String>,
+    pub title: Option<String>,
+    pub summary: Option<String>,
+    pub kind: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub depends_on: Option<Vec<String>>,
+    pub pinned: Option<bool>,
+    pub org_slug: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SubscribeBoardOptions {
+    pub board: String,
+    pub watch_mode: Option<String>,
+    pub delivery_mode: Option<String>,
+    pub filter_tags: Option<Vec<String>>,
+    pub filter_kinds: Option<Vec<String>>,
+    pub max_wakes_per_hour: Option<i64>,
+    pub last_read_seq: Option<i64>,
+    pub status: Option<String>,
+    pub unsubscribe: bool,
+    pub org_slug: Option<String>,
+}

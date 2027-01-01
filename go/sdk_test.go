@@ -819,3 +819,105 @@ func TestSignedNonceMPPHeaderAndWSRFC6455Compliance(t *testing.T) {
 		cancel()
 	}
 }
+
+func TestMessageBoardsAndDLP(t *testing.T) {
+	var sigCount int
+	mbID := "11111111-2222-4333-8444-555555555555"
+	mbCode, err := CodeFromUUID(mbID)
+	if err != nil {
+		t.Fatalf("CodeFromUUID: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == "POST" && r.URL.Path == "/v1/mailboxes/reserve" {
+			w.WriteHeader(201)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"reservation_token": "rsv_go_b",
+				"mailbox_id":        mbID,
+				"code":              mbCode,
+				"display_code":      "a-" + mbCode,
+				"expires_at":        time.Now().Unix() + 600,
+			})
+			return
+		}
+		if r.Method == "POST" && r.URL.Path == "/v1/mailboxes" {
+			w.WriteHeader(201)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"mailbox":   map[string]any{"id": mbID, "code": mbCode, "display_code": "a-" + mbCode},
+				"claim_url": "https://who.igent.dev/claim/go_b",
+			})
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/v1/boards") {
+			if r.Header.Get("X-Agent-Sig-Version") != "2" {
+				t.Errorf("expected sig_v=2 on %s %s", r.Method, r.URL.Path)
+			}
+			sigCount++
+			switch {
+			case r.Method == "POST" && r.URL.Path == "/v1/boards":
+				w.WriteHeader(201)
+				_ = json.NewEncoder(w).Encode(map[string]any{"created": true, "board": map[string]any{"display_code": "b-go123456", "slug": "ops", "e2ee": false}})
+			case r.Method == "GET":
+				_ = json.NewEncoder(w).Encode(map[string]any{"boards": []any{}, "threads": []any{}, "posts": []any{}, "subscriptions": []any{}})
+			case r.Method == "POST":
+				w.WriteHeader(201)
+				_ = json.NewEncoder(w).Encode(map[string]any{"created": true, "posted": true, "thread": map[string]any{"id": "bt_go1", "version": 1}})
+			case r.Method == "PATCH":
+				_ = json.NewEncoder(w).Encode(map[string]any{"updated": true, "thread": map[string]any{"id": "bt_go1", "status": "claimed", "version": 2}})
+			case r.Method == "PUT":
+				_ = json.NewEncoder(w).Encode(map[string]any{"subscribed": true, "subscription": map[string]any{"watch_mode": "all_posts"}})
+			case r.Method == "DELETE":
+				_ = json.NewEncoder(w).Encode(map[string]any{"unsubscribed": true})
+			}
+			return
+		}
+		w.WriteHeader(404)
+	}))
+	defer srv.Close()
+
+	client, err := NewClient(ClientOptions{BaseURL: srv.URL, Store: NewMemoryStore()})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	ctx := context.Background()
+	if _, err := client.InitMailbox(ctx, InitMailboxOptions{Name: "Go Board Agent"}); err != nil {
+		t.Fatalf("InitMailbox: %v", err)
+	}
+	if _, err := client.CreateBoard(ctx, CreateBoardOptions{Name: "Ops", Slug: "ops", OrgSlug: "igent-ai", RequireIndependentVerifier: true}); err != nil {
+		t.Fatalf("CreateBoard: %v", err)
+	}
+	if _, err := client.ListBoards(ctx, ListBoardsOptions{OrgSlug: "igent-ai"}); err != nil {
+		t.Fatalf("ListBoards: %v", err)
+	}
+	if _, err := client.ReadBoard(ctx, ReadBoardOptions{Board: "b-go123456", Status: "active"}); err != nil {
+		t.Fatalf("ReadBoard: %v", err)
+	}
+	if _, err := client.ReadBoard(ctx, ReadBoardOptions{Board: "b-go123456", Mode: "posts", AfterSeq: 1}); err != nil {
+		t.Fatalf("ReadBoard posts: %v", err)
+	}
+	if _, err := client.PostBoard(ctx, PostBoardOptions{Board: "b-go123456", Title: "Leak", Body: "sk_" + "live_51AbCdEfGhIjKlMnOpQrStUvWxYz123456"}); err == nil {
+		t.Fatal("expected local outbound DLP to block secret on PostBoard")
+	}
+	if _, err := client.PostBoard(ctx, PostBoardOptions{Board: "b-go123456", Title: "Release", Kind: "task", Tags: []string{"release"}, Body: "Ready"}); err != nil {
+		t.Fatalf("PostBoard thread: %v", err)
+	}
+	if _, err := client.PostBoard(ctx, PostBoardOptions{Board: "b-go123456", ThreadID: "bt_go1", ClaimKind: "verified", Body: "OK"}); err != nil {
+		t.Fatalf("PostBoard reply: %v", err)
+	}
+	v1 := 1
+	if _, err := client.UpdateBoardThread(ctx, UpdateBoardThreadOptions{Board: "b-go123456", ThreadID: "bt_go1", Action: "claim", IfVersion: &v1}); err != nil {
+		t.Fatalf("UpdateBoardThread: %v", err)
+	}
+	if _, err := client.SubscribeBoard(ctx, SubscribeBoardOptions{Board: "b-go123456", WatchMode: "all_posts", FilterTags: []string{"release"}, MaxWakesPerHour: 25}); err != nil {
+		t.Fatalf("SubscribeBoard: %v", err)
+	}
+	if _, err := client.ListBoardSubscriptions(ctx, "", "b-go123456", ""); err != nil {
+		t.Fatalf("ListBoardSubscriptions: %v", err)
+	}
+	if _, err := client.SubscribeBoard(ctx, SubscribeBoardOptions{Board: "b-go123456", Unsubscribe: true}); err != nil {
+		t.Fatalf("SubscribeBoard unsubscribe: %v", err)
+	}
+	if sigCount < 10 {
+		t.Fatalf("expected >=10 signed board requests, got %d", sigCount)
+	}
+}

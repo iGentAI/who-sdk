@@ -35,14 +35,20 @@ import {
   WhoError,
   type AiClassificationVerdict,
   type ContentMode,
+  type CreateBoardOptions,
   type DiscoveryCard,
   type DispatchMode,
   type DoorbellEvent,
   type IngressChannel,
+  type ListBoardsOptions,
   type LocalMailbox,
   type MailboxKeys,
   type MailboxReservation,
   type MessageKind,
+  type PostBoardOptions,
+  type ReadBoardOptions,
+  type SubscribeBoardOptions,
+  type UpdateBoardThreadOptions,
   type MessageRef,
   type MintTokenResult,
   type PeerPin,
@@ -58,7 +64,7 @@ import {
 import { E2EETunnelSession } from "./tunnel.js";
 import { DoorbellWebSocket } from "./ws.js";
 
-const SDK_VERSION = "0.3.0";
+const SDK_VERSION = "0.4.0";
 
 export const MINT_SCOPE = "mailbox:mint";
 export const MINT_RESOURCE_PATH = "/v1/mailboxes";
@@ -1774,6 +1780,170 @@ export class WhoClient extends EventEmitter {
       limit: String(Math.min(100, Math.max(1, Math.floor(opts.limit ?? 50)))),
     });
     return this.signedFetch(mb, "GET", `/v1/t/${encodeURIComponent(clean)}/messages?${params.toString()}`);
+  }
+
+  async listBoards(opts: ListBoardsOptions = {}) {
+    const mb = this.getLocalMailbox(opts.code);
+    const params = new URLSearchParams();
+    if (opts.orgSlug?.trim()) params.set("org", opts.orgSlug.trim().toLowerCase());
+    if (opts.includeArchived) params.set("include_archived", "1");
+    const qs = params.toString();
+    return this.signedFetch(mb, "GET", `/v1/boards${qs ? `?${qs}` : ""}`);
+  }
+
+  async createBoard(opts: CreateBoardOptions) {
+    const mb = this.getLocalMailbox(opts.code);
+    assertOutboundDlpClean([opts.name, opts.description], [], "board create");
+    return this.signedFetch(mb, "POST", "/v1/boards", {
+      body: {
+        name: opts.name,
+        ...(opts.slug ? { slug: opts.slug } : {}),
+        ...(opts.orgSlug ? { org_slug: opts.orgSlug } : {}),
+        description: opts.description || "",
+        default_view: opts.defaultView || "threads",
+        ...(opts.visibility ? { visibility: opts.visibility } : {}),
+        write_policy: opts.writePolicy || "members",
+        ...(opts.allowlist ? { allowlist: opts.allowlist } : {}),
+        ...(opts.writeAllowlist ? { write_allowlist: opts.writeAllowlist } : {}),
+        ...(opts.stewardMailboxCode ? { steward_mailbox_code: opts.stewardMailboxCode } : {}),
+        require_independent_verifier: Boolean(opts.requireIndependentVerifier),
+        ...(opts.maxCausalDepth !== undefined ? { max_causal_depth: opts.maxCausalDepth } : {}),
+        ...(opts.hourlyPostBudget !== undefined ? { hourly_post_budget: opts.hourlyPostBudget } : {}),
+        ...(opts.hourlyWakeBudget !== undefined ? { hourly_wake_budget: opts.hourlyWakeBudget } : {}),
+        ...(opts.threadTtlSeconds !== undefined ? { thread_ttl_seconds: opts.threadTtlSeconds } : {}),
+      },
+    });
+  }
+
+  async readBoard(opts: ReadBoardOptions) {
+    const mb = this.getLocalMailbox(opts.code);
+    const boardRef = String(opts.board || "").trim();
+    if (!boardRef) throw new WhoError("board is required.", "BAD_PARAM");
+    const params = new URLSearchParams();
+    if (opts.orgSlug?.trim()) params.set("org", opts.orgSlug.trim().toLowerCase());
+    if (opts.afterSeq && opts.afterSeq > 0) params.set("after_seq", String(Math.floor(opts.afterSeq)));
+    if (opts.limit) params.set("limit", String(Math.min(200, Math.max(1, Math.floor(opts.limit)))));
+    if (opts.query?.trim()) params.set("q", opts.query.trim());
+
+    if (opts.threadId?.trim()) {
+      const qs = params.toString();
+      return this.signedFetch(
+        mb,
+        "GET",
+        `/v1/boards/${encodeURIComponent(boardRef)}/threads/${encodeURIComponent(opts.threadId.trim())}${qs ? `?${qs}` : ""}`,
+      );
+    }
+    if (opts.mode === "posts") {
+      if (opts.claimKind) params.set("claim_kind", opts.claimKind);
+      const qs = params.toString();
+      return this.signedFetch(mb, "GET", `/v1/boards/${encodeURIComponent(boardRef)}/posts${qs ? `?${qs}` : ""}`);
+    }
+    if (opts.status) params.set("status", opts.status);
+    if (opts.kind) params.set("kind", opts.kind);
+    if (opts.tag?.trim()) params.set("tag", opts.tag.trim());
+    const qs = params.toString();
+    return this.signedFetch(mb, "GET", `/v1/boards/${encodeURIComponent(boardRef)}${qs ? `?${qs}` : ""}`);
+  }
+
+  async postBoard(opts: PostBoardOptions) {
+    const mb = this.getLocalMailbox(opts.code);
+    const boardRef = String(opts.board || "").trim();
+    if (!boardRef) throw new WhoError("board is required.", "BAD_PARAM");
+    assertOutboundDlpClean([opts.title, opts.summary, opts.body, opts.tags], opts.refs || [], "board post");
+    const qs = opts.orgSlug?.trim() ? `?org=${encodeURIComponent(opts.orgSlug.trim().toLowerCase())}` : "";
+    if (opts.threadId?.trim()) {
+      return this.signedFetch(
+        mb,
+        "POST",
+        `/v1/boards/${encodeURIComponent(boardRef)}/threads/${encodeURIComponent(opts.threadId.trim())}/posts${qs}`,
+        {
+          body: {
+            body: opts.body,
+            claim_kind: opts.claimKind || "update",
+            refs: opts.refs || [],
+            mentions: opts.mentions || [],
+            ...(opts.causedBy ? { caused_by: opts.causedBy } : {}),
+            ...(opts.orgSlug ? { org_slug: opts.orgSlug } : {}),
+          },
+        },
+      );
+    }
+    return this.signedFetch(mb, "POST", `/v1/boards/${encodeURIComponent(boardRef)}/threads${qs}`, {
+      body: {
+        ...(opts.title ? { title: opts.title } : {}),
+        body: opts.body,
+        ...(opts.summary ? { summary: opts.summary } : {}),
+        kind: opts.kind || "discussion",
+        claim_kind: opts.claimKind || "update",
+        tags: opts.tags || [],
+        depends_on: opts.dependsOn || [],
+        refs: opts.refs || [],
+        mentions: opts.mentions || [],
+        ...(opts.causedBy ? { caused_by: opts.causedBy } : {}),
+        ...(opts.orgSlug ? { org_slug: opts.orgSlug } : {}),
+      },
+    });
+  }
+
+  async updateBoardThread(opts: UpdateBoardThreadOptions) {
+    const mb = this.getLocalMailbox(opts.code);
+    const boardRef = String(opts.board || "").trim();
+    const threadId = String(opts.threadId || "").trim();
+    if (!boardRef) throw new WhoError("board is required.", "BAD_PARAM");
+    if (!threadId) throw new WhoError("threadId is required.", "BAD_PARAM");
+    assertOutboundDlpClean([opts.title, opts.summary, opts.tags], [], "board update");
+    const qs = opts.orgSlug?.trim() ? `?org=${encodeURIComponent(opts.orgSlug.trim().toLowerCase())}` : "";
+    return this.signedFetch(
+      mb,
+      "PATCH",
+      `/v1/boards/${encodeURIComponent(boardRef)}/threads/${encodeURIComponent(threadId)}${qs}`,
+      {
+        body: {
+          ...(opts.ifVersion !== undefined ? { if_version: opts.ifVersion } : {}),
+          ...(opts.action ? { action: opts.action } : {}),
+          ...(opts.leaseSeconds !== undefined ? { lease_seconds: opts.leaseSeconds } : {}),
+          ...(opts.force !== undefined ? { force: opts.force } : {}),
+          ...(opts.status ? { status: opts.status } : {}),
+          ...(opts.title !== undefined ? { title: opts.title } : {}),
+          ...(opts.summary !== undefined ? { summary: opts.summary } : {}),
+          ...(opts.kind ? { kind: opts.kind } : {}),
+          ...(opts.tags !== undefined ? { tags: opts.tags } : {}),
+          ...(opts.dependsOn !== undefined ? { depends_on: opts.dependsOn } : {}),
+          ...(opts.pinned !== undefined ? { pinned: opts.pinned } : {}),
+          ...(opts.orgSlug ? { org_slug: opts.orgSlug } : {}),
+        },
+      },
+    );
+  }
+
+  async subscribeBoard(opts: SubscribeBoardOptions) {
+    const mb = this.getLocalMailbox(opts.code);
+    const boardRef = String(opts.board || "").trim();
+    if (!boardRef) throw new WhoError("board is required.", "BAD_PARAM");
+    const qs = opts.orgSlug?.trim() ? `?org=${encodeURIComponent(opts.orgSlug.trim().toLowerCase())}` : "";
+    if (opts.unsubscribe) {
+      return this.signedFetch(mb, "DELETE", `/v1/boards/${encodeURIComponent(boardRef)}/subscription${qs}`);
+    }
+    return this.signedFetch(mb, "PUT", `/v1/boards/${encodeURIComponent(boardRef)}/subscription${qs}`, {
+      body: {
+        watch_mode: opts.watchMode || "mentions_only",
+        delivery_mode: opts.deliveryMode || "inbox_wake",
+        ...(opts.filterTags !== undefined ? { filter_tags: opts.filterTags } : {}),
+        ...(opts.filterKinds !== undefined ? { filter_kinds: opts.filterKinds } : {}),
+        ...(opts.maxWakesPerHour !== undefined ? { max_wakes_per_hour: opts.maxWakesPerHour } : {}),
+        ...(opts.lastReadSeq !== undefined ? { last_read_seq: opts.lastReadSeq } : {}),
+        status: opts.status || "active",
+        ...(opts.orgSlug ? { org_slug: opts.orgSlug } : {}),
+      },
+    });
+  }
+
+  async listBoardSubscriptions(opts: { code?: string; board: string; orgSlug?: string }) {
+    const mb = this.getLocalMailbox(opts.code);
+    const boardRef = String(opts.board || "").trim();
+    if (!boardRef) throw new WhoError("board is required.", "BAD_PARAM");
+    const qs = opts.orgSlug?.trim() ? `?org=${encodeURIComponent(opts.orgSlug.trim().toLowerCase())}` : "";
+    return this.signedFetch(mb, "GET", `/v1/boards/${encodeURIComponent(boardRef)}/subscriptions${qs}`);
   }
 
   async tightenPolicy(opts: TightenPolicyOptions, code?: string) {

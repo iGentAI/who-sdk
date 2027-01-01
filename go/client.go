@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	sdkVersion          = "0.3.0"
+	sdkVersion          = "0.4.0"
 	MintScope           = "mailbox:mint"
 	MintResourcePath    = "/v1/mailboxes"
 	MintMaxGrantSeconds = 600
@@ -2467,6 +2467,335 @@ func (c *Client) ReadTopicMessages(ctx context.Context, code, topicCode string, 
 		limit = 50
 	}
 	return c.signedRequest(ctx, mb, "GET", fmt.Sprintf("/v1/t/%s/messages?after_seq=%d&limit=%d", url.PathEscape(clean), max(0, afterSeq), min(100, limit)), nil, nil, false)
+}
+
+func (c *Client) ListBoards(ctx context.Context, opts ListBoardsOptions) (map[string]any, error) {
+	mb, err := c.GetLocalMailbox(opts.Code)
+	if err != nil {
+		return nil, err
+	}
+	q := url.Values{}
+	if strings.TrimSpace(opts.OrgSlug) != "" {
+		q.Set("org", strings.ToLower(strings.TrimSpace(opts.OrgSlug)))
+	}
+	if opts.IncludeArchived {
+		q.Set("include_archived", "1")
+	}
+	path := "/v1/boards"
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	return c.signedRequest(ctx, mb, "GET", path, nil, nil, false)
+}
+
+func (c *Client) CreateBoard(ctx context.Context, opts CreateBoardOptions) (map[string]any, error) {
+	mb, err := c.GetLocalMailbox(opts.Code)
+	if err != nil {
+		return nil, err
+	}
+	if err := AssertOutboundDLPClean([]string{opts.Name, opts.Description}, nil, "board create"); err != nil {
+		return nil, err
+	}
+	body := map[string]any{
+		"name":                         opts.Name,
+		"description":                  opts.Description,
+		"require_independent_verifier": opts.RequireIndependentVerifier,
+	}
+	if opts.Slug != "" {
+		body["slug"] = opts.Slug
+	}
+	if opts.OrgSlug != "" {
+		body["org_slug"] = opts.OrgSlug
+	}
+	if opts.DefaultView != "" {
+		body["default_view"] = opts.DefaultView
+	}
+	if opts.Visibility != "" {
+		body["visibility"] = opts.Visibility
+	}
+	if opts.WritePolicy != "" {
+		body["write_policy"] = opts.WritePolicy
+	}
+	if opts.Allowlist != nil {
+		body["allowlist"] = opts.Allowlist
+	}
+	if opts.WriteAllowlist != nil {
+		body["write_allowlist"] = opts.WriteAllowlist
+	}
+	if opts.StewardMailboxCode != "" {
+		body["steward_mailbox_code"] = opts.StewardMailboxCode
+	}
+	if opts.MaxCausalDepth > 0 {
+		body["max_causal_depth"] = opts.MaxCausalDepth
+	}
+	if opts.HourlyPostBudget > 0 {
+		body["hourly_post_budget"] = opts.HourlyPostBudget
+	}
+	if opts.HourlyWakeBudget > 0 {
+		body["hourly_wake_budget"] = opts.HourlyWakeBudget
+	}
+	if opts.ThreadTTLSeconds != nil {
+		body["thread_ttl_seconds"] = *opts.ThreadTTLSeconds
+	}
+	return c.signedRequest(ctx, mb, "POST", "/v1/boards", body, nil, false)
+}
+
+func (c *Client) ReadBoard(ctx context.Context, opts ReadBoardOptions) (map[string]any, error) {
+	mb, err := c.GetLocalMailbox(opts.Code)
+	if err != nil {
+		return nil, err
+	}
+	boardRef := strings.TrimSpace(opts.Board)
+	if boardRef == "" {
+		return nil, &Error{Code: "BAD_PARAM", Message: "board is required"}
+	}
+	q := url.Values{}
+	if strings.TrimSpace(opts.OrgSlug) != "" {
+		q.Set("org", strings.ToLower(strings.TrimSpace(opts.OrgSlug)))
+	}
+	if opts.AfterSeq > 0 {
+		q.Set("after_seq", fmt.Sprintf("%d", opts.AfterSeq))
+	}
+	if opts.Limit > 0 {
+		q.Set("limit", fmt.Sprintf("%d", min(200, opts.Limit)))
+	}
+	if strings.TrimSpace(opts.Query) != "" {
+		q.Set("q", strings.TrimSpace(opts.Query))
+	}
+	var path string
+	if tid := strings.TrimSpace(opts.ThreadID); tid != "" {
+		path = fmt.Sprintf("/v1/boards/%s/threads/%s", url.PathEscape(boardRef), url.PathEscape(tid))
+	} else if opts.Mode == "posts" {
+		if opts.ClaimKind != "" {
+			q.Set("claim_kind", opts.ClaimKind)
+		}
+		path = fmt.Sprintf("/v1/boards/%s/posts", url.PathEscape(boardRef))
+	} else {
+		if opts.Status != "" {
+			q.Set("status", opts.Status)
+		}
+		if opts.Kind != "" {
+			q.Set("kind", opts.Kind)
+		}
+		if strings.TrimSpace(opts.Tag) != "" {
+			q.Set("tag", strings.TrimSpace(opts.Tag))
+		}
+		path = fmt.Sprintf("/v1/boards/%s", url.PathEscape(boardRef))
+	}
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	return c.signedRequest(ctx, mb, "GET", path, nil, nil, false)
+}
+
+func (c *Client) PostBoard(ctx context.Context, opts PostBoardOptions) (map[string]any, error) {
+	mb, err := c.GetLocalMailbox(opts.Code)
+	if err != nil {
+		return nil, err
+	}
+	boardRef := strings.TrimSpace(opts.Board)
+	if boardRef == "" {
+		return nil, &Error{Code: "BAD_PARAM", Message: "board is required"}
+	}
+	if err := AssertOutboundDLPClean([]string{opts.Title, opts.Summary, opts.Body, strings.Join(opts.Tags, ",")}, opts.Refs, "board post"); err != nil {
+		return nil, err
+	}
+	qs := ""
+	if strings.TrimSpace(opts.OrgSlug) != "" {
+		qs = "?org=" + url.QueryEscape(strings.ToLower(strings.TrimSpace(opts.OrgSlug)))
+	}
+	claimKind := opts.ClaimKind
+	if claimKind == "" {
+		claimKind = "update"
+	}
+	refs := opts.Refs
+	if refs == nil {
+		refs = []MessageRef{}
+	}
+	mentions := opts.Mentions
+	if mentions == nil {
+		mentions = []string{}
+	}
+	if tid := strings.TrimSpace(opts.ThreadID); tid != "" {
+		body := map[string]any{
+			"body":       opts.Body,
+			"claim_kind": claimKind,
+			"refs":       refs,
+			"mentions":   mentions,
+		}
+		if opts.CausedBy != "" {
+			body["caused_by"] = opts.CausedBy
+		}
+		if opts.OrgSlug != "" {
+			body["org_slug"] = opts.OrgSlug
+		}
+		return c.signedRequest(ctx, mb, "POST", fmt.Sprintf("/v1/boards/%s/threads/%s/posts%s", url.PathEscape(boardRef), url.PathEscape(tid), qs), body, nil, false)
+	}
+	kind := opts.Kind
+	if kind == "" {
+		kind = "discussion"
+	}
+	tags := opts.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	deps := opts.DependsOn
+	if deps == nil {
+		deps = []string{}
+	}
+	body := map[string]any{
+		"body":       opts.Body,
+		"kind":       kind,
+		"claim_kind": claimKind,
+		"tags":       tags,
+		"depends_on": deps,
+		"refs":       refs,
+		"mentions":   mentions,
+	}
+	if opts.Title != "" {
+		body["title"] = opts.Title
+	}
+	if opts.Summary != "" {
+		body["summary"] = opts.Summary
+	}
+	if opts.CausedBy != "" {
+		body["caused_by"] = opts.CausedBy
+	}
+	if opts.OrgSlug != "" {
+		body["org_slug"] = opts.OrgSlug
+	}
+	return c.signedRequest(ctx, mb, "POST", fmt.Sprintf("/v1/boards/%s/threads%s", url.PathEscape(boardRef), qs), body, nil, false)
+}
+
+func (c *Client) UpdateBoardThread(ctx context.Context, opts UpdateBoardThreadOptions) (map[string]any, error) {
+	mb, err := c.GetLocalMailbox(opts.Code)
+	if err != nil {
+		return nil, err
+	}
+	boardRef := strings.TrimSpace(opts.Board)
+	tid := strings.TrimSpace(opts.ThreadID)
+	if boardRef == "" || tid == "" {
+		return nil, &Error{Code: "BAD_PARAM", Message: "board and thread_id are required"}
+	}
+	scanFields := []string{strings.Join(opts.Tags, ",")}
+	if opts.Title != nil {
+		scanFields = append(scanFields, *opts.Title)
+	}
+	if opts.Summary != nil {
+		scanFields = append(scanFields, *opts.Summary)
+	}
+	if err := AssertOutboundDLPClean(scanFields, nil, "board update"); err != nil {
+		return nil, err
+	}
+	qs := ""
+	if strings.TrimSpace(opts.OrgSlug) != "" {
+		qs = "?org=" + url.QueryEscape(strings.ToLower(strings.TrimSpace(opts.OrgSlug)))
+	}
+	body := map[string]any{}
+	if opts.IfVersion != nil {
+		body["if_version"] = *opts.IfVersion
+	}
+	if opts.Action != "" {
+		body["action"] = opts.Action
+	}
+	if opts.LeaseSeconds > 0 {
+		body["lease_seconds"] = opts.LeaseSeconds
+	}
+	if opts.Force {
+		body["force"] = true
+	}
+	if opts.Status != "" {
+		body["status"] = opts.Status
+	}
+	if opts.Title != nil {
+		body["title"] = *opts.Title
+	}
+	if opts.Summary != nil {
+		body["summary"] = *opts.Summary
+	}
+	if opts.Kind != "" {
+		body["kind"] = opts.Kind
+	}
+	if opts.Tags != nil {
+		body["tags"] = opts.Tags
+	}
+	if opts.DependsOn != nil {
+		body["depends_on"] = opts.DependsOn
+	}
+	if opts.Pinned != nil {
+		body["pinned"] = *opts.Pinned
+	}
+	if opts.OrgSlug != "" {
+		body["org_slug"] = opts.OrgSlug
+	}
+	return c.signedRequest(ctx, mb, "PATCH", fmt.Sprintf("/v1/boards/%s/threads/%s%s", url.PathEscape(boardRef), url.PathEscape(tid), qs), body, nil, false)
+}
+
+func (c *Client) SubscribeBoard(ctx context.Context, opts SubscribeBoardOptions) (map[string]any, error) {
+	mb, err := c.GetLocalMailbox(opts.Code)
+	if err != nil {
+		return nil, err
+	}
+	boardRef := strings.TrimSpace(opts.Board)
+	if boardRef == "" {
+		return nil, &Error{Code: "BAD_PARAM", Message: "board is required"}
+	}
+	qs := ""
+	if strings.TrimSpace(opts.OrgSlug) != "" {
+		qs = "?org=" + url.QueryEscape(strings.ToLower(strings.TrimSpace(opts.OrgSlug)))
+	}
+	if opts.Unsubscribe {
+		return c.signedRequest(ctx, mb, "DELETE", fmt.Sprintf("/v1/boards/%s/subscription%s", url.PathEscape(boardRef), qs), nil, nil, false)
+	}
+	watchMode := opts.WatchMode
+	if watchMode == "" {
+		watchMode = "mentions_only"
+	}
+	deliveryMode := opts.DeliveryMode
+	if deliveryMode == "" {
+		deliveryMode = "inbox_wake"
+	}
+	status := opts.Status
+	if status == "" {
+		status = "active"
+	}
+	body := map[string]any{
+		"watch_mode":    watchMode,
+		"delivery_mode": deliveryMode,
+		"status":        status,
+	}
+	if opts.FilterTags != nil {
+		body["filter_tags"] = opts.FilterTags
+	}
+	if opts.FilterKinds != nil {
+		body["filter_kinds"] = opts.FilterKinds
+	}
+	if opts.MaxWakesPerHour > 0 {
+		body["max_wakes_per_hour"] = opts.MaxWakesPerHour
+	}
+	if opts.LastReadSeq != nil {
+		body["last_read_seq"] = *opts.LastReadSeq
+	}
+	if opts.OrgSlug != "" {
+		body["org_slug"] = opts.OrgSlug
+	}
+	return c.signedRequest(ctx, mb, "PUT", fmt.Sprintf("/v1/boards/%s/subscription%s", url.PathEscape(boardRef), qs), body, nil, false)
+}
+
+func (c *Client) ListBoardSubscriptions(ctx context.Context, code, board, orgSlug string) (map[string]any, error) {
+	mb, err := c.GetLocalMailbox(code)
+	if err != nil {
+		return nil, err
+	}
+	boardRef := strings.TrimSpace(board)
+	if boardRef == "" {
+		return nil, &Error{Code: "BAD_PARAM", Message: "board is required"}
+	}
+	qs := ""
+	if strings.TrimSpace(orgSlug) != "" {
+		qs = "?org=" + url.QueryEscape(strings.ToLower(strings.TrimSpace(orgSlug)))
+	}
+	return c.signedRequest(ctx, mb, "GET", fmt.Sprintf("/v1/boards/%s/subscriptions%s", url.PathEscape(boardRef), qs), nil, nil, false)
 }
 
 func (c *Client) EmailOwner(ctx context.Context, code, subject, message string, refs []MessageRef, conversationID string) (map[string]any, error) {
